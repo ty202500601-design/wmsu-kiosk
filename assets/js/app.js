@@ -994,10 +994,12 @@ async function boot(again) {
   }
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => boot());
-} else {
+if (typeof PAGES[B.role]?.[B.page] === 'function') {
   boot();
+} else if (document.readyState !== 'complete') {
+  window.addEventListener('DOMContentLoaded', () => boot(), { once: true });
+} else {
+  setTimeout(() => boot(), 0);
 }
 
 /* ---- Shared Staff Pages ---- */

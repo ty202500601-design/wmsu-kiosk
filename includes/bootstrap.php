@@ -13,13 +13,14 @@ function cfg(string $k) { return $GLOBALS['cfg'][$k] ?? null; }
 function respond($data = null, int $code = 200): never { http_response_code($code); echo json_encode(['success' => true, 'data' => $data], JSON_UNESCAPED_UNICODE); exit; }
 function respond_cached($data = null, int $maxAge = 10, int $swr = 60): never {
   $json = json_encode(['success' => true, 'data' => $data], JSON_UNESCAPED_UNICODE);
-  $etag = 'W/"' . substr(sha1((string)$json), 0, 20) . '"';
+  $hash = substr(sha1((string)$json), 0, 20);
+  $etag = 'W/"' . $hash . '"';
   header_remove('Pragma');
   header_remove('Expires');
   header("Cache-Control: public, max-age=$maxAge, stale-while-revalidate=$swr");
   header("ETag: $etag");
   $inm = trim((string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? ''));
-  if ($inm !== '' && ($inm === $etag || str_contains($inm, $etag))) {
+  if ($inm !== '' && str_contains($inm, $hash)) {
     http_response_code(304);
     exit;
   }

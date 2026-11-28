@@ -34,36 +34,6 @@ const orderItemsThumbsHtml = items => `<div class="order-item-chips">${items.map
     <span><strong>${i.qty}×</strong> ${esc(i.name)}</span>
   </span>`).join('')}</div>`;
 
-function compressProofImage(file, maxDim = 1280, quality = 0.82) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      let { width: w, height: h } = img;
-      if (w > maxDim || h > maxDim) {
-        const ratio = Math.min(maxDim / w, maxDim / h);
-        w = Math.max(1, Math.round(w * ratio));
-        h = Math.max(1, Math.round(h * ratio));
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, w, h);
-      ctx.drawImage(img, 0, 0, w, h);
-      canvas.toBlob(blob => {
-        if (!blob) return reject(new Error('Could not process screenshot image.'));
-        blob.name = file.name.replace(/\.[^.]+$/, '') + '.jpg';
-        resolve({ blob, previewUrl: URL.createObjectURL(blob) });
-      }, 'image/jpeg', quality);
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Selected file is not a valid image.')) };
-    img.src = url;
-  });
-}
-
 function getStallOrderCode(vid, stallName) {
   const key = 'wmsu_gcash_codes';
   let map = {};
@@ -943,7 +913,7 @@ C.payment = async v => {
 
   const state = {};
   stalls.forEach(st => {
-    state[st.vid] = { method: 'cash', ref: '', touched: false, proofBlob: null, proofPreview: '' };
+    state[st.vid] = { method: 'cash', ref: '', touched: false };
   });
 
   v.innerHTML = `<div class="content-fade-in">${head('Choose payment per stall', `Grand Total: <b class="price-ink">${peso(cart.total())}</b> · Customer: <b>${esc(dr.customer)}</b> (${esc(dr.type)})`)}
@@ -1103,7 +1073,7 @@ C.payment = async v => {
                     <i class="bi bi-exclamation-circle text-warning me-1" aria-hidden="true"></i> <strong>Notice:</strong> Transfer fees may apply (InstaPay QR).
                   </div>
 
-                  <div class="mb-3">
+                  <div>
                     <div class="d-flex justify-content-between align-items-center">
                       <label class="form-label mb-1" for="ref_${st.vid}">Reference No. (13 digits) <span class="text-danger" aria-hidden="true">*</span></label>
                       <small class="text-muted" id="refCnt_${st.vid}">${stState.ref.length}/13 digits</small>
@@ -1125,23 +1095,6 @@ C.payment = async v => {
                       data-ref-vid="${st.vid}"
                       required>
                     <div id="refErr_${st.vid}" class="invalid-feedback">Enter all 13 digits from your GCash receipt (numbers only).</div>
-                  </div>
-
-                  <div>
-                    <label class="form-label mb-1" for="proof_${st.vid}">GCash Receipt Screenshot <span class="text-muted fw-normal">(optional, max 5 MB)</span></label>
-                    <input type="file" id="proof_${st.vid}" class="form-control" accept="image/jpeg,image/png,image/webp" data-proof-vid="${st.vid}">
-                    <div id="proofBox_${st.vid}" class="mt-2">
-                      ${stState.proofPreview ? `
-                        <div class="proof-preview-card">
-                          <button type="button" class="proof-thumb-btn" data-act="lightbox" data-src="${esc(stState.proofPreview)}" data-alt="Uploaded GCash receipt preview" data-cap="Receipt Screenshot Preview" aria-label="Enlarge uploaded receipt screenshot">
-                            <img src="${esc(stState.proofPreview)}" width="56" height="56" alt="Receipt thumbnail">
-                          </button>
-                          <div class="small">
-                            <div class="fw-semibold text-success"><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>Screenshot ready</div>
-                            <button type="button" class="btn btn-link btn-sm text-danger p-0 text-decoration-none" data-rm-proof="${st.vid}">Remove screenshot</button>
-                          </div>
-                        </div>` : ''}
-                    </div>
                   </div>
                 </div>
               </div>
@@ -1182,44 +1135,6 @@ C.payment = async v => {
         inp.setAttribute('aria-invalid', String(bad));
       };
     });
-
-    document.querySelectorAll('#stallPayList input[data-proof-vid]').forEach(fInp => {
-      const vid = +fInp.dataset.proofVid;
-      fInp.onchange = async () => {
-        const file = fInp.files?.[0];
-        if (!file) return;
-        if (!/^image\/(jpeg|png|webp)$/i.test(file.type)) {
-          toast('Only JPG, PNG, or WebP images are allowed.', 'danger');
-          fInp.value = '';
-          return;
-        }
-        if (file.size > 5 * 1024 * 1024) {
-          toast('Screenshot must be 5 MB or smaller.', 'danger');
-          fInp.value = '';
-          return;
-        }
-        try {
-          const { blob, previewUrl } = await compressProofImage(file);
-          if (state[vid].proofPreview) URL.revokeObjectURL(state[vid].proofPreview);
-          state[vid].proofBlob = blob;
-          state[vid].proofPreview = previewUrl;
-          renderStallCards();
-        } catch (err) {
-          toast(err.message || 'Could not process image.', 'danger');
-          fInp.value = '';
-        }
-      };
-    });
-
-    document.querySelectorAll('#stallPayList [data-rm-proof]').forEach(btn => {
-      btn.onclick = () => {
-        const vid = +btn.dataset.rmProof;
-        if (state[vid].proofPreview) URL.revokeObjectURL(state[vid].proofPreview);
-        state[vid].proofBlob = null;
-        state[vid].proofPreview = '';
-        renderStallCards();
-      };
-    });
   };
 
   let submitting = false;
@@ -1242,20 +1157,18 @@ C.payment = async v => {
     $('#submitErrBox').innerHTML = '';
 
     try {
-      const stallPayments = {}, proofs = {};
+      const stallPayments = {};
       stalls.forEach(st => {
         const stS = state[st.vid];
         stallPayments[st.vid] = stS.method === 'gcash'
           ? { method: 'gcash', reference: stS.ref, order_code: st.orderCode }
           : { method: 'cash' };
-        if (stS.method === 'gcash' && stS.proofBlob) proofs[st.vid] = stS.proofBlob;
       });
       const o = await API.place({
         items: cSync.items,
         type: dr.type,
         customer: dr.customer,
-        stallPayments,
-        proofs
+        stallPayments
       });
       store.set('myOrders', [{ no: o.no, token: o.token, code: o.code || '' }, ...myOrders()]);
       store.set('lastOrder', { no: o.no, token: o.token, code: o.code || '' });

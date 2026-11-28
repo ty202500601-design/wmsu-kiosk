@@ -53,9 +53,6 @@ function pendingGcashSectionHtml(os) {
         ['Order / Code', o => `<a href="order-details.html?id=${o.id}" class="fw-bold">#${esc(o.no)}</a><br><span class="small text-muted">Msg Code:</span> <code class="fw-bold text-wmsu">${esc(o.orderCode || '-')}</code><br><small class="text-muted">${esc(o.customer)}</small>`],
         ['Amount', o => `<strong class="price-ink">${peso(o.total)}</strong>`],
         ['Reference No.', o => `<div class="d-flex align-items-center gap-1"><code>${esc(o.ref || '-')}</code>${o.ref ? `<button type="button" class="btn btn-sm btn-light py-0 px-2" data-act="copy" data-v="${esc(o.ref)}" aria-label="Copy reference ${esc(o.ref)}"><i class="bi bi-clipboard" aria-hidden="true"></i></button>` : ''}</div>`],
-        ['Screenshot', o => o.proofPath
-          ? `<button type="button" class="proof-thumb-btn" data-act="lightbox" data-src="${esc(o.proofPath)}" data-alt="GCash screenshot for order #${esc(o.no)}" data-cap="Order #${esc(o.no)} · Ref ${esc(o.ref)} · ${peso(o.total)}" aria-label="Enlarge screenshot for order #${esc(o.no)}"><img src="${esc(o.proofPath)}" alt="Proof"></button>`
-          : '<span class="text-muted small">None uploaded</span>'],
         ['Verify / Reject', o => `<div class="d-flex flex-wrap gap-1">
           <button type="button" class="btn btn-sm btn-success" data-act="gcVerify" data-id="${o.id}" data-no="${esc(o.no)}" data-amt="${esc(peso(o.total))}" data-ref="${esc(o.ref)}"><i class="bi bi-check-lg" aria-hidden="true"></i> Verify</button>
           <button type="button" class="btn btn-sm btn-outline-danger" data-act="gcReject" data-id="${o.id}" data-no="${esc(o.no)}"><i class="bi bi-x-lg" aria-hidden="true"></i> Reject</button>
