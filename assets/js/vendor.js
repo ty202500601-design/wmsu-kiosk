@@ -1,9 +1,9 @@
-/* Vendor Portal: orders, Pending GCash QR verification queue, menu & stall profile */
-const V = PAGES.vendor, vid = () => SES()?.vendorId, PAYN = { cash: 'Cash', gcash: 'GCash QR' };
+/* Vendor Portal: orders, Pending GCash QR verification queue, stall vouchers, menu & stall profile */
+const V = PAGES.vendor, vid = () => SES()?.vendorId, PAYN = { cash: 'Cash', gcash: 'GCash QR', voucher: 'Voucher (₱0 due)' };
 const myOrd = async () => (await API.list('orders')).filter(o => o.vendorId === vid()).sort((a, b) => new Date(b.time) - new Date(a.time));
 
 const payActHtml = o => {
-  if (o.orderStatus === 'Cancelled' || o.pay === 'cash') return '';
+  if (o.orderStatus === 'Cancelled' || o.pay === 'cash' || o.pay === 'voucher') return '';
   if (o.payStatus === 'submitted' || o.payStatus === 'Pending Verification') {
     return `<div class="d-flex flex-wrap align-items-center gap-1">
       <span class="text-uppercase fw-bold text-muted me-1" style="font-size:.66rem;letter-spacing:.04em">GCash:</span>
@@ -38,7 +38,7 @@ const orderActHtml = o => {
   return btns.length ? `<div class="d-flex flex-wrap align-items-center gap-1"><span class="text-uppercase fw-bold text-muted me-1" style="font-size:.66rem;letter-spacing:.04em">Order:</span>${btns.join('')}</div>` : '';
 };
 
-/* Reusable "Pending GCash payments" table for stall owner */
+/* Reusable "Pending GCash payments" table — Expected amount is the discounted stall payable (`o.total`) */
 function pendingGcashSectionHtml(os) {
   const pending = os.filter(o => o.pay === 'gcash' && ['submitted', 'Pending Verification'].includes(o.payStatus) && o.orderStatus !== 'Cancelled');
   if (!pending.length) return '';
@@ -48,10 +48,10 @@ function pendingGcashSectionHtml(os) {
         <h5 class="fw-bold mb-0"><i class="bi bi-qr-code-scan text-wmsu me-1" aria-hidden="true"></i> Pending GCash Payments</h5>
         <span class="badge-status badge-pending">${pending.length} awaiting verification</span>
       </div>
-      <p class="small text-muted mb-3">Check your GCash app for the exact amount, message order code, and 13-digit reference number before verifying. Verifying releases the customer's tracking number.</p>
+      <p class="small text-muted mb-3">Check your GCash app for the exact expected amount (after any voucher discount), message order code, and 13-digit reference number before verifying.</p>
       ${table([
         ['Order / Code', o => `<a href="order-details.html?id=${o.id}" class="fw-bold">#${esc(o.no)}</a><br><span class="small text-muted">Msg Code:</span> <code class="fw-bold text-wmsu">${esc(o.orderCode || '-')}</code><br><small class="text-muted">${esc(o.customer)}</small>`],
-        ['Amount', o => `<strong class="price-ink">${peso(o.total)}</strong>`],
+        ['Expected Amount', o => `<strong class="price-ink">${peso(o.total)}</strong>${o.discountAmount > 0 ? `<div class="small text-muted">Subtotal ${peso(o.subtotal)}</div><div class="small text-discount">Voucher ${esc(o.voucherCode)}: -${peso(o.discountAmount)}</div>` : ''}`],
         ['Reference No.', o => `<div class="d-flex align-items-center gap-1"><code>${esc(o.ref || '-')}</code>${o.ref ? `<button type="button" class="btn btn-sm btn-light py-0 px-2" data-act="copy" data-v="${esc(o.ref)}" aria-label="Copy reference ${esc(o.ref)}"><i class="bi bi-clipboard" aria-hidden="true"></i></button>` : ''}</div>`],
         ['Verify / Reject', o => `<div class="d-flex flex-wrap gap-1">
           <button type="button" class="btn btn-sm btn-success" data-act="gcVerify" data-id="${o.id}" data-no="${esc(o.no)}" data-amt="${esc(peso(o.total))}" data-ref="${esc(o.ref)}"><i class="bi bi-check-lg" aria-hidden="true"></i> Verify</button>
@@ -125,7 +125,7 @@ const ocols = [
   ['Customer', o => esc(o.customer)],
   ['Items', o => o.items.map(i => `${i.qty}× ${esc(i.name)}`).join(', ')],
   ['Type', o => esc(o.type)],
-  ['Total', o => `<strong class="price-ink">${peso(o.total)}</strong>`],
+  ['Total', o => `<strong class="price-ink">${peso(o.total)}</strong>${o.discountAmount > 0 ? `<div class="small text-muted">Subtotal ${peso(o.subtotal)}</div><div class="small text-discount">Voucher ${esc(o.voucherCode)}: -${peso(o.discountAmount)}</div>` : ''}`],
   ['Payment Status', o => `<div class="d-flex flex-column gap-1"><div><span class="fw-semibold">${PAYN[o.pay] || o.pay}</span> ${badge(o.payStatus)}</div>${o.orderCode ? `<small class="text-muted">Code: <code>${esc(o.orderCode)}</code></small>` : ''}${o.ref ? `<small class="text-muted">Ref: <code>${esc(o.ref)}</code></small>` : ''}${o.proofPath ? `<button type="button" class="btn btn-link btn-sm p-0 text-start text-wmsu" data-act="lightbox" data-src="${esc(o.proofPath)}" data-alt="Receipt screenshot" data-cap="Order #${esc(o.no)} · Ref ${esc(o.ref)}"><i class="bi bi-image" aria-hidden="true"></i> View screenshot</button>` : ''}</div>`],
   ['Order Status', o => `<div class="d-flex flex-column gap-1"><div>${badge(o.status)}</div><small class="text-muted" style="font-size:.73rem">${esc(o.orderStatus)}</small></div>`]
 ];
@@ -215,6 +215,10 @@ V['order-details'] = async v => {
       <hr class="my-3">
       ${o.items.map(i => `<div class="d-flex justify-content-between py-1"><span>${i.qty}× ${esc(i.name)}</span><b>${peso(i.qty * i.price)}</b></div>`).join('')}
       <hr class="my-3">
+      ${o.discountAmount > 0 ? `
+        <div class="d-flex justify-content-between small mb-1"><span class="text-muted">Subtotal</span><span>${peso(o.subtotal)}</span></div>
+        <div class="d-flex justify-content-between small mb-2 text-discount"><span><i class="bi bi-ticket-perforated-fill me-1" aria-hidden="true"></i>Voucher ${esc(o.voucherCode)}</span><span>-${peso(o.discountAmount)}</span></div>
+      ` : ''}
       <div class="d-flex justify-content-between fs-4 mb-4"><b>Total</b><b class="price-ink">${peso(o.total)}</b></div>
       <div class="pt-2">${actCell(o)}</div>
     </div>`;
@@ -245,6 +249,7 @@ acts.delF = async d => { if (await confirmBox('Delete this food item?', 'Delete'
 V['add-food'] = async v => foodForm(v, vid());
 V['edit-food'] = V['add-food'];
 V.categories = async v => catPage(v);
+V.vouchers = staffVouchersPage;
 
 V.reports = async v => {
   const r = await API.report('sales'), day = r.by_day.map(d => [new Date(d.day + 'T00:00').toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }), +d.sales]), item = r.top_items.slice(0, 5).map(i => [i.name, +i.sales]);

@@ -1,5 +1,5 @@
-/* Admin pages */
-const A = PAGES.admin, PN = { cash: 'Cash', gcash: 'GCash' };
+/* Admin pages — Overview, Users, Vendors, Foods, Categories, Vouchers, Orders, Payments, Reports & Settings */
+const A = PAGES.admin, PN = { cash: 'Cash', gcash: 'GCash', voucher: 'Voucher (₱0)' };
 const vname = (vs, id) => esc(vs.find(v => v.id === id)?.name || '-');
 const tgl = (t, id, s, a, b, n = '') => `<button class="btn btn-sm btn-light" data-act="aset" data-t="${t}" data-id="${id}" data-s="${s === 'active' ? b : a}" data-n="${esc(n)}"><i class="bi bi-${s === 'active' ? 'slash-circle' : 'check-circle'}"></i> ${s === 'active' ? (t === 'users' ? 'Ban' : 'Suspend') : 'Activate'}</button>`;
 const del = (t, id) => `<button class="btn btn-sm btn-light text-danger" data-act="adel" data-t="${t}" data-id="${id}"><i class="bi bi-trash"></i> Delete</button>`;
@@ -53,7 +53,7 @@ A.dashboard = async v => {
       ['Order', o => `<b>#${esc(o.no)}</b>${o.code ? `<br><small class="text-wmsu fw-semibold">Track: ${esc(o.code)}</small>` : '<br><small class="text-muted">Pending</small>'}`],
       ['Vendor', o => vname(vs, o.vendorId)],
       ['Method', o => PN[o.pay] || esc(o.pay)],
-      ['Amount', o => `<strong class="text-wmsu">${peso(o.total)}</strong>`],
+      ['Amount', o => `<strong class="text-wmsu">${peso(o.total)}</strong>${o.discountAmount > 0 ? `<div class="small text-discount">Voucher ${esc(o.voucherCode)}: -${peso(o.discountAmount)}</div>` : ''}`],
       ['Payment', o => badge(o.payStatus)],
       ['Status', o => badge(o.status)],
       ['Date', o => fmt(o.time)]
@@ -212,6 +212,7 @@ A.foods = async v => {
 };
 
 A.categories = async v => catPage(v);
+A.vouchers = staffVouchersPage;
 
 A.orders = async v => {
   const f = qs.get('s') || 'all', [os, vs] = await Promise.all([API.list('orders'), API.list('vendors')]);
@@ -228,7 +229,7 @@ A.orders = async v => {
     ['Vendor', o => vname(vs, o.vendorId)],
     ['Customer', o => esc(o.customer)],
     ['Items', o => o.items.reduce((s, i) => s + i.qty, 0) + ' item(s)'],
-    ['Total', o => `<strong class="text-wmsu">${peso(o.total)}</strong>`],
+    ['Total', o => `<strong class="text-wmsu">${peso(o.total)}</strong>${o.discountAmount > 0 ? `<div class="small text-muted">Subtotal ${peso(o.subtotal)}</div><div class="small text-discount">Voucher ${esc(o.voucherCode)}: -${peso(o.discountAmount)}</div>` : ''}`],
     ['Payment', o => badge(o.payStatus)],
     ['Status', o => badge(o.status)],
     ['Date', o => fmt(o.time)]
@@ -246,7 +247,7 @@ A.payments = async v => {
     ['Order', p => `<b>#${esc(p.no)}</b>`],
     ['Vendor', p => vname(vs, p.vendorId)],
     ['Method', p => PN[p.method] || esc(p.method)],
-    ['Amount', p => `<strong class="text-wmsu">${peso(p.amount)}</strong>`],
+    ['Amount', p => `<strong class="text-wmsu">${peso(p.amount)}</strong>${p.discountAmount > 0 ? `<div class="small text-discount">Voucher ${esc(p.voucherCode)}: -${peso(p.discountAmount)}</div>` : ''}`],
     ['Reference', p => p.ref ? `<code>${esc(p.ref)}</code>` : '<span class="text-muted">-</span>'],
     ['Status', p => badge(p.status)]
   ], ps, 'No payments yet.')}`;
@@ -291,7 +292,7 @@ A.settings = async v => {
         </div>
         <div class="form-check form-switch">
           <input class="form-check-input" type="checkbox" id="pay_gcash" name="gcash" ${s.gcash ? 'checked' : ''}>
-          <label class="form-check-label fw-semibold" for="pay_gcash">GCash (Automated Checkout)</label>
+          <label class="form-check-label fw-semibold" for="pay_gcash">GCash (QR Verification)</label>
         </div>
       </div>
       <div><button class="btn btn-wmsu px-4">Save Settings</button></div>

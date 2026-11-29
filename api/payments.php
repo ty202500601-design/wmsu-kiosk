@@ -8,7 +8,7 @@ if ($m === 'GET') {
   if ($u['role'] === 'vendor') { $w = 'o.vendor_id=?'; $p[] = my_vendor_id($u); }
   if (!empty($_GET['status'])) { $w .= ' AND p.status=?'; $p[] = (string)$_GET['status']; }
   respond(q("SELECT p.id, o.id order_id, o.order_no, COALESCE(p.order_code, o.order_code) order_code, o.customer_name, o.vendor_id,
-                    p.method, p.provider, p.amount, p.status, p.reference, p.proof_path, p.reject_reason, p.verified_at,
+                    p.method, p.provider, p.amount, p.discount_amount, o.subtotal, o.voucher_code, p.status, p.reference, p.proof_path, p.reject_reason, p.verified_at,
                     o.order_status, o.track_code, o.created_at
              FROM payments p JOIN orders o ON o.id=p.order_id
              WHERE $w ORDER BY p.id DESC LIMIT 300", $p)->fetchAll());

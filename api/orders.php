@@ -1,5 +1,6 @@
-<?php /* GET (role-scoped list) | GET ?order_no=&code= (public tracking) | POST (per-stall Cash / GCash QR order) | PATCH ?id (vendor status workflow) */
+<?php /* GET (role-scoped list) | GET ?order_no=&code= (public tracking) | POST (per-stall Cash / GCash QR / Voucher-Free order) | PATCH ?id (vendor status workflow) */
 require __DIR__ . '/../includes/bootstrap.php';
+require __DIR__ . '/../includes/voucher_service.php';
 const FLOW = ['Pending Payment' => ['Confirmed', 'Cancelled'], 'Confirmed' => ['Preparing', 'Cancelled'], 'Preparing' => ['Ready for Pickup'], 'Ready for Pickup' => ['Completed'], 'Completed' => [], 'Cancelled' => []];
 $m = $_SERVER['REQUEST_METHOD'];
 
@@ -73,9 +74,12 @@ if ($m === 'POST') {
     $b = body();
   }
 
+  /* NOTE: Client-sent totals, subtotals, or discount numbers are completely ignored. */
   $enabled = methods_enabled();
   $type = one_of($b, 'order_type', ['Dine-In', 'Take-Out']);
   $name = str($b, 'guest_name', 2, 60);
+  $rawVoucherCode = VoucherService::normalizeCode((string)($b['voucher_code'] ?? ''));
+  $deviceId = VoucherService::cleanDeviceId((string)($b['device_id'] ?? ''));
   $items = $b['items'] ?? null;
   if (!is_array($items) || !$items || count($items) > 30) fail('Your cart is empty or too large.', 422);
 
@@ -105,42 +109,10 @@ if ($m === 'POST') {
     $by_vendor[$f['vendor_id']]['vendor'] = $f;
     $by_vendor[$f['vendor_id']]['items'][] = $f;
   }
+  ksort($by_vendor);
 
   $stallPayments = is_array($b['stall_payments'] ?? null) ? $b['stall_payments'] : [];
   $fallbackMethod = isset($b['payment_method']) && is_string($b['payment_method']) ? $b['payment_method'] : 'cash';
-
-  /* Pre-validate per-stall payment choices & reference numbers before DB writes */
-  $plan = [];
-  $seenRefs = [];
-  foreach ($by_vendor as $vid => $grp) {
-    $vRow = $grp['vendor'];
-    $vName = $vRow['vendor_name'];
-    $sp = is_array($stallPayments[(string)$vid] ?? null) ? $stallPayments[(string)$vid] : (is_array($stallPayments[$vid] ?? null) ? $stallPayments[$vid] : []);
-    $vMethod = (string)($sp['method'] ?? $fallbackMethod);
-    if (!in_array($vMethod, $enabled, true)) {
-      fail("Payment method \"$vMethod\" is currently disabled.", 422);
-    }
-    if ($vMethod === 'gcash') {
-      if (!vendor_gcash_ready($vRow)) {
-        fail("GCash isn't available for \"$vName\" — please pay at the counter.", 409);
-      }
-      $ref = preg_replace('/\s+/', '', (string)($sp['reference'] ?? ''));
-      if (!preg_match('/^\d{13}$/', $ref)) {
-        fail("Enter a valid 13-digit GCash Reference No. for \"$vName\".", 422, ["ref_$vid" => 'Reference No. must be exactly 13 digits.']);
-      }
-      if (isset($seenRefs[$ref])) {
-        fail("Duplicate GCash Reference No. ($ref) cannot be used twice.", 409, ["ref_$vid" => 'Duplicate reference number.']);
-      }
-      $seenRefs[$ref] = true;
-      $ocode = strtoupper(trim((string)($sp['order_code'] ?? '')));
-      if (!preg_match('/^[A-Z0-9-]{4,24}$/', $ocode)) {
-        $ocode = 'AGA-' . strtoupper(bin2hex(random_bytes(3)));
-      }
-      $plan[$vid] = ['method' => 'gcash', 'ref' => $ref, 'order_code' => $ocode];
-    } else {
-      $plan[$vid] = ['method' => 'cash', 'ref' => null, 'order_code' => null];
-    }
-  }
 
   $token = strtoupper(bin2hex(random_bytes(8)));
   $pdo = db();
@@ -148,55 +120,123 @@ if ($m === 'POST') {
   $created = [];
   $savedProofs = [];
   try {
+    /* Re-run VoucherService::validateAndCalculate inside DB transaction with SELECT ... FOR UPDATE */
+    $vCalc = null;
+    if ($rawVoucherCode !== '') {
+      $vCalc = VoucherService::validateAndCalculate(
+        $rawVoucherCode,
+        $items,
+        ['customer_name' => $name, 'device_id' => $deviceId],
+        true
+      );
+      if (!$vCalc['valid']) {
+        throw new RuntimeException('VOUCHER_INVALID:' . $vCalc['message']);
+      }
+    }
+
+    $voucherId = $vCalc ? (int)$vCalc['voucher_id'] : null;
+    $voucherCode = $vCalc ? (string)$vCalc['code'] : null;
+    $discountTotal = $vCalc ? (float)$vCalc['discount_total'] : 0.00;
+    $seenRefs = [];
+    $redemptionOrderId = null;
+
     foreach ($by_vendor as $vid => $grp) {
-      $pInfo = $plan[$vid];
-      $vMethod = $pInfo['method'];
-      $ref = $pInfo['ref'];
-      $ocode = $pInfo['order_code'];
+      $vRow = $grp['vendor'];
+      $vName = $vRow['vendor_name'];
+      $subCents = array_sum(array_column($grp['items'], 'line'));
+      $discCents = $vCalc ? (int)($vCalc['per_stall_map'][$vid]['discount_cents'] ?? 0) : 0;
+      $payCents = max(0, $subCents - $discCents);
 
-      /* Reject duplicate reference numbers atomically inside transaction */
-      if ($vMethod === 'gcash' && $ref !== null) {
-        $dup = q('SELECT id FROM payments WHERE reference=? LIMIT 1 FOR UPDATE', [$ref])->fetch();
-        if ($dup) {
-          throw new RuntimeException("DUPLICATE_REF:$ref");
-        }
-      }
+      $vSubtotal = round($subCents / 100, 2);
+      $vDiscount = round($discCents / 100, 2);
+      $vTotal = round($payCents / 100, 2);
 
-      /* Optional screenshot upload for GCash stalls (image only, max 5 MB) */
+      $ref = null;
+      $ocode = null;
       $proofPath = null;
-      if ($vMethod === 'gcash') {
-        $fKey = "proof_$vid";
-        if (!empty($_FILES[$fKey]) && ($_FILES[$fKey]['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
-          $savedName = save_uploaded_image($_FILES[$fKey], __DIR__ . '/../uploads/proofs', 1400, 5 * 1024 * 1024);
-          $proofPath = "uploads/proofs/$savedName";
-          $savedProofs[] = __DIR__ . '/../uploads/proofs/' . $savedName;
+      $initTrack = null;
+
+      /* If payable total reaches ₱0.00, skip GCash and treat as a paid no-payment order */
+      if ($payCents === 0) {
+        $vMethod = 'voucher';
+        $provider = 'voucher';
+        $initPayStatus = 'Paid';
+        $initOrderStatus = 'Confirmed';
+        $initTrack = generate_track_code();
+      } else {
+        $sp = is_array($stallPayments[(string)$vid] ?? null)
+          ? $stallPayments[(string)$vid]
+          : (is_array($stallPayments[$vid] ?? null) ? $stallPayments[$vid] : []);
+        $vMethod = (string)($sp['method'] ?? $fallbackMethod);
+        if (!in_array($vMethod, $enabled, true)) {
+          throw new RuntimeException("INVALID_PAY:Payment method \"$vMethod\" is currently disabled.");
+        }
+        if ($vMethod === 'gcash') {
+          if (!vendor_gcash_ready($vRow)) {
+            throw new RuntimeException("INVALID_PAY:GCash isn't available for \"$vName\" — please pay at the counter.");
+          }
+          $ref = preg_replace('/\s+/', '', (string)($sp['reference'] ?? ''));
+          if (!preg_match('/^\d{13}$/', $ref)) {
+            throw new RuntimeException("INVALID_REF:$vid:Enter a valid 13-digit GCash Reference No. for \"$vName\".");
+          }
+          if (isset($seenRefs[$ref])) {
+            throw new RuntimeException("DUPLICATE_REF:$ref");
+          }
+          $seenRefs[$ref] = true;
+          $dup = q('SELECT id FROM payments WHERE reference=? LIMIT 1 FOR UPDATE', [$ref])->fetch();
+          if ($dup) {
+            throw new RuntimeException("DUPLICATE_REF:$ref");
+          }
+          $ocode = strtoupper(trim((string)($sp['order_code'] ?? '')));
+          if (!preg_match('/^[A-Z0-9-]{4,24}$/', $ocode)) {
+            $ocode = 'AGA-' . strtoupper(bin2hex(random_bytes(3)));
+          }
+          $fKey = "proof_$vid";
+          if (!empty($_FILES[$fKey]) && ($_FILES[$fKey]['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            $savedName = save_uploaded_image($_FILES[$fKey], __DIR__ . '/../uploads/proofs', 1400, 5 * 1024 * 1024);
+            $proofPath = "uploads/proofs/$savedName";
+            $savedProofs[] = __DIR__ . '/../uploads/proofs/' . $savedName;
+          }
+          $provider = 'gcash_qr';
+          $initPayStatus = 'submitted';
+          $initOrderStatus = 'Pending Payment';
+        } else {
+          $vMethod = 'cash';
+          $provider = 'cash';
+          $initPayStatus = 'Unpaid';
+          $initOrderStatus = 'Pending Payment';
         }
       }
 
-      /* Server-side total recalculation strictly from DB prices */
-      $cents = array_sum(array_column($grp['items'], 'line'));
-      $vtotal = $cents / 100;
-      $initPayStatus = $vMethod === 'gcash' ? 'submitted' : 'Unpaid';
-
-      q('INSERT INTO orders(order_no,track_code,order_code,checkout_token,vendor_id,user_id,customer_name,order_type,payment_method,payment_status,subtotal,total) VALUES(?,NULL,?,?,?,NULL,?,?,?,?,?,?)',
-        ['TMP' . bin2hex(random_bytes(8)), $ocode, $token, $vid, $name, $type, $vMethod, $initPayStatus, $vtotal, $vtotal]);
+      q(
+        'INSERT INTO orders(
+          order_no, track_code, order_code, checkout_token, vendor_id, user_id,
+          customer_name, order_type, order_status, payment_method, payment_status,
+          voucher_id, voucher_code, subtotal, discount_amount, discount_total, total
+        ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          'TMP' . bin2hex(random_bytes(8)), $initTrack, $ocode, $token, $vid,
+          $name, $type, $initOrderStatus, $vMethod, $initPayStatus,
+          $voucherId, $voucherCode, $vSubtotal, $vDiscount, $discountTotal, $vTotal
+        ]
+      );
       $oid = (int)$pdo->lastInsertId();
       $no = 'WM' . date('ymd') . '-' . str_pad((string)$oid, 5, '0', STR_PAD_LEFT);
       if ($vMethod === 'gcash' && !$ocode) $ocode = $no;
       q('UPDATE orders SET order_no=?, order_code=COALESCE(order_code, ?) WHERE id=?', [$no, $ocode, $oid]);
 
+      if ($voucherId !== null && $discCents > 0 && $redemptionOrderId === null) {
+        $redemptionOrderId = $oid;
+      }
+
       foreach ($grp['items'] as $it) {
         $frow = q('SELECT stock_qty,is_available FROM foods WHERE id=? FOR UPDATE', [$it['id']])->fetch();
         if (!$frow || !$frow['is_available']) {
-          $pdo->rollBack();
-          foreach ($savedProofs as $spFile) @unlink($spFile);
-          fail("\"{$it['name']}\" just sold out.", 409);
+          throw new RuntimeException("SOLD_OUT:\"{$it['name']}\" just sold out.");
         }
         if ($frow['stock_qty'] !== null) {
           if ((int)$frow['stock_qty'] < $it['qty']) {
-            $pdo->rollBack();
-            foreach ($savedProofs as $spFile) @unlink($spFile);
-            fail("Only {$frow['stock_qty']} serving(s) left for \"{$it['name']}\".", 409);
+            throw new RuntimeException("SOLD_OUT:Only {$frow['stock_qty']} serving(s) left for \"{$it['name']}\".");
           }
           $rem = (int)$frow['stock_qty'] - $it['qty'];
           q('UPDATE foods SET stock_qty=?,is_available=IF(?=0,0,is_available) WHERE id=?', [$rem, $rem, $it['id']]);
@@ -205,33 +245,68 @@ if ($m === 'POST') {
           [$oid, $it['id'], $it['name'], $it['price'], $it['qty'], $it['line'] / 100]);
       }
 
-      $provider = $vMethod === 'gcash' ? 'gcash_qr' : 'cash';
-      q('INSERT INTO payments(order_id,method,order_code,provider,amount,status,reference,proof_path) VALUES(?,?,?,?,?,?,?,?)',
-        [$oid, $vMethod, $ocode, $provider, $vtotal, $initPayStatus, $ref, $proofPath]);
+      q(
+        'INSERT INTO payments(order_id,method,order_code,provider,amount,discount_amount,status,reference,proof_path)
+         VALUES(?,?,?,?,?,?,?,?,?)',
+        [$oid, $vMethod, $ocode, $provider, $vTotal, $vDiscount, $initPayStatus, $ref, $proofPath]
+      );
 
+      $vTag = $vDiscount > 0 ? " (Voucher $voucherCode: -₱" . number_format($vDiscount, 2) . ')' : '';
       $noteMsg = $vMethod === 'gcash'
-        ? "GCash QR submitted for $no (Code: $ocode, Ref: $ref) - ₱" . number_format($vtotal, 2)
-        : "New cash order $no ($type) - ₱" . number_format($vtotal, 2);
+        ? "GCash QR submitted for $no (Code: $ocode, Ref: $ref) - ₱" . number_format($vTotal, 2) . $vTag
+        : ($vMethod === 'voucher'
+          ? "Voucher-covered order $no ($type) - ₱0.00 due$vTag"
+          : "New cash order $no ($type) - ₱" . number_format($vTotal, 2) . $vTag);
       notify((int)$grp['vendor']['vendor_user'], $oid, $noteMsg);
       $_SESSION['checkout_tokens'][$no] = $token;
       $created[] = [
         'id' => $oid,
         'order_no' => $no,
         'order_code' => $ocode,
+        'track_code' => $initTrack,
         'vendor_id' => $vid,
         'vendor_name' => $grp['vendor']['vendor_name'],
         'payment_method' => $vMethod,
         'payment_status' => $initPayStatus,
-        'total' => $vtotal
+        'subtotal' => $vSubtotal,
+        'discount_amount' => $vDiscount,
+        'total' => $vTotal
       ];
     }
+
+    /* Record voucher redemption & increment used_count atomically while row is locked */
+    if ($vCalc && $voucherId !== null) {
+      $targetOrderId = $redemptionOrderId ?? $created[0]['id'];
+      q(
+        'INSERT INTO voucher_redemptions(voucher_id, order_id, customer_name, device_id, discount_amount)
+         VALUES (?, ?, ?, ?, ?)',
+        [$voucherId, $targetOrderId, trim($name), $deviceId, $discountTotal]
+      );
+      q('UPDATE vouchers SET used_count = used_count + 1 WHERE id = ?', [$voucherId]);
+    }
+
     $pdo->commit();
   } catch (RuntimeException $re) {
     if ($pdo->inTransaction()) $pdo->rollBack();
     foreach ($savedProofs as $spFile) @unlink($spFile);
-    if (str_starts_with($re->getMessage(), 'DUPLICATE_REF:')) {
-      $dupRef = substr($re->getMessage(), 14);
+    $msg = $re->getMessage();
+    if (str_starts_with($msg, 'VOUCHER_INVALID:')) {
+      $vErr = substr($msg, 16);
+      fail($vErr, 409, ['voucher' => $vErr]);
+    }
+    if (str_starts_with($msg, 'DUPLICATE_REF:')) {
+      $dupRef = substr($msg, 14);
       fail("GCash Reference No. $dupRef has already been submitted or used. Please check your GCash receipt and enter a unique 13-digit reference number.", 409, ['reference' => 'Duplicate reference number.']);
+    }
+    if (str_starts_with($msg, 'INVALID_REF:')) {
+      [, $rVid, $rMsg] = explode(':', $msg, 3);
+      fail($rMsg, 422, ["ref_$rVid" => 'Reference No. must be exactly 13 digits.']);
+    }
+    if (str_starts_with($msg, 'INVALID_PAY:')) {
+      fail(substr($msg, 12), 422);
+    }
+    if (str_starts_with($msg, 'SOLD_OUT:')) {
+      fail(substr($msg, 9), 409);
     }
     throw $re;
   } catch (Throwable $e) {
@@ -240,15 +315,21 @@ if ($m === 'POST') {
     throw $e;
   }
 
-  $grand_total = array_sum(array_column($created, 'total'));
+  $grand_total = round(array_sum(array_column($created, 'total')), 2);
+  $firstTrack = null;
+  foreach ($created as $co) {
+    if (!empty($co['track_code'])) { $firstTrack = $co['track_code']; break; }
+  }
   respond([
     'id' => $created[0]['id'],
     'order_no' => $created[0]['order_no'],
     'orders' => $created,
-    'track_code' => null,
+    'track_code' => $firstTrack,
     'checkout_token' => $token,
+    'voucher_code' => $voucherCode ?? null,
+    'discount_total' => $discountTotal ?? 0.00,
     'total' => $grand_total,
-    'order_status' => 'Pending Payment'
+    'order_status' => $firstTrack ? 'Confirmed' : 'Pending Payment'
   ], 201);
 }
 

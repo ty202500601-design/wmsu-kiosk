@@ -2398,3 +2398,222 @@ dialog.qr-lightbox img {
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.16);
 }
+
+/* ===== Voucher Code Component, Breakdown & Staff Management ===== */
+.voucher-box {
+  background: var(--bg-cream);
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--r);
+  padding: 0.9rem 1rem;
+}
+
+.voucher-mobile-toggle {
+  display: none;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--red);
+  min-block-size: 40px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.voucher-mobile-toggle .vch-chev {
+  transition: transform 0.2s var(--ease);
+}
+
+.voucher-mobile-toggle[aria-expanded="true"] .vch-chev {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 767.98px) {
+  .voucher-mobile-toggle {
+    display: flex;
+  }
+  .voucher-panel-body.is-mobile-collapsed {
+    display: none;
+  }
+  .voucher-panel-body:not(.is-mobile-collapsed) {
+    padding-top: 0.65rem;
+  }
+}
+
+.voucher-input-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+  flex-wrap: nowrap;
+}
+
+.voucher-input-row[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 400px) {
+  .voucher-input-row {
+    flex-wrap: wrap;
+  }
+  .voucher-input-row .btn {
+    width: 100%;
+  }
+}
+
+.voucher-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-block-size: var(--tap-min);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  font-size: max(1rem, 0.95rem);
+}
+
+.voucher-input::placeholder {
+  font-family: var(--font-body);
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.voucher-input:is(:user-invalid, [aria-invalid="true"]) {
+  border-color: var(--err-ink);
+  background-color: #fffafa;
+}
+
+.voucher-apply-btn {
+  min-block-size: var(--tap-min);
+  min-inline-size: 92px;
+  flex-shrink: 0;
+}
+
+.voucher-applied-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.6rem 0.5rem 0.85rem;
+  border-radius: var(--r-sm);
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+  border: 1.5px solid var(--ok-line);
+  font-weight: 700;
+  font-size: 0.87rem;
+}
+
+.voucher-rm-btn {
+  min-inline-size: 40px;
+  min-block-size: 40px;
+  border: 1px solid var(--ok-line);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--ok-ink);
+  display: inline-grid;
+  place-items: center;
+  font-size: 1rem;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color var(--dur), color var(--dur);
+}
+
+@media (pointer: coarse) {
+  .voucher-rm-btn {
+    min-inline-size: 48px;
+    min-block-size: 48px;
+  }
+}
+
+.voucher-rm-btn:hover {
+  background: var(--err-bg);
+  border-color: var(--err-line);
+  color: var(--err-ink);
+}
+
+/* Reserved feedback height prevents layout shift when error/notice appears */
+.voucher-msg {
+  min-block-size: 1.25rem;
+  margin-top: 0.4rem;
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+.voucher-msg.is-err {
+  color: var(--err-ink);
+  font-weight: 600;
+}
+
+.voucher-msg.is-ok {
+  color: var(--ok-ink);
+  font-weight: 600;
+}
+
+/* Smooth GPU/grid-row collapse so adding/removing discount row doesn't jump abruptly */
+.voucher-breakdown-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.voucher-breakdown-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .voucher-breakdown-collapse {
+    transition: grid-template-rows 0.2s var(--ease), opacity 0.2s var(--ease);
+  }
+}
+
+.voucher-breakdown-inner {
+  overflow: hidden;
+}
+
+.text-discount {
+  color: var(--ok-ink) !important;
+  font-weight: 700;
+}
+
+.voucher-inline-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.2rem 0.58rem;
+  border-radius: var(--r-pill);
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+  border: 1px solid var(--ok-line);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.free-order-banner {
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+  border: 1.5px solid var(--ok-line);
+  border-radius: var(--r);
+  padding: 1rem 1.15rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.vch-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: var(--r-pill);
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--bg-cream);
+  color: var(--ink-light);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}

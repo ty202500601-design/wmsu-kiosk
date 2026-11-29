@@ -1,4 +1,4 @@
-/* Core: config, single-request SWR/ETag API layer, zero-CLS shell & page skeletons, LQIP/decode smooth media & UI helpers */
+/* Core: config, single-request SWR/ETag API layer, zero-CLS shell & skeletons, LQIP smooth media, shared voucher widget & staff voucher manager */
 const B = document.body.dataset, ROOT = B.root || '', PAGES = { customer: {}, vendor: {}, admin: {} }, acts = {};
 const $ = (s, r = document) => r.querySelector(s), sleep = ms => new Promise(r => setTimeout(r, ms)), qs = new URLSearchParams(location.search);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -13,6 +13,39 @@ const fmt = t => new Date(t).toLocaleString('en-PH', { dateStyle: 'medium', time
 const KC = window.KIOSK_CONFIG || { campus: {}, combos: [], promos: [] };
 const relUrl = p => p ? `${ROOT}${String(p).replace(/^\/+/, '')}` : '';
 const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+/* Persistent device_id (localStorage + cookie) for guest per-customer voucher limits */
+function getDeviceId() {
+  let id = '';
+  try { id = localStorage.getItem('wmsu_device_id') || '' } catch { }
+  if (!/^[A-Za-z0-9_-]{12,64}$/.test(id)) {
+    const bytes = new Uint8Array(12);
+    crypto.getRandomValues(bytes);
+    id = 'dev_' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem('wmsu_device_id', id) } catch { }
+  }
+  try { document.cookie = `wmsu_device_id=${encodeURIComponent(id)}; path=/; max-age=31536000; SameSite=Lax` } catch { }
+  return id;
+}
+if (B.role === 'customer') getDeviceId();
+
+/* Shared customer voucher session storage helper */
+const VCH_SESSION_KEY = 'wmsu_voucher_code';
+const voucherStore = {
+  getCode: () => {
+    try { return (sessionStorage.getItem(VCH_SESSION_KEY) || '').trim().toUpperCase() } catch { return '' }
+  },
+  setCode: code => {
+    try {
+      const c = String(code || '').replace(/\s+/g, '').toUpperCase();
+      if (c) sessionStorage.setItem(VCH_SESSION_KEY, c);
+      else sessionStorage.removeItem(VCH_SESSION_KEY);
+    } catch { }
+  },
+  clear: () => {
+    try { sessionStorage.removeItem(VCH_SESSION_KEY) } catch { }
+  }
+};
 
 const fmtTime12 = hm => {
   if (!hm) return '';
@@ -57,6 +90,10 @@ const gcashBadgeHtml = hasGcash => hasGcash
   ? `<span class="badge-gcash-yes"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> GCash available</span>`
   : `<span class="badge-cash-only"><i class="bi bi-cash-coin" aria-hidden="true"></i> Cash only</span>`;
 
+const voucherPillHtml = (code, amt) => (code && amt > 0)
+  ? `<span class="voucher-inline-pill"><i class="bi bi-ticket-perforated-fill" aria-hidden="true"></i> Voucher ${esc(code)}: -${peso(amt)}</span>`
+  : '';
+
 /* ---- Preload & Smooth Decoded Image Helpers ---- */
 const _preloaded = new Set();
 function preloadImageHead(url) {
@@ -88,13 +125,6 @@ function resolveFoodPaths(raw) {
   };
 }
 
-/*
- * 4:3 dish image or neutral fallback tile:
- * - Cards serve the 480x360 thumbnail (`opts.full` = false).
- * - Food details & hero serve the 960x720 image (`opts.full` = true).
- * - Above-the-fold priority images get `fetchpriority="high"` (never `loading="lazy"`).
- * - Below-the-fold images get `loading="lazy" decoding="async"`.
- */
 function dishTileHtml(f, opts = {}) {
   const fullSrc = f?.imagePath || '';
   const thumbSrc = f?.thumbPath || fullSrc;
@@ -113,7 +143,6 @@ function dishTileHtml(f, opts = {}) {
   return `<span class="lqip-frame"${lqipStyleAttr(f.avgColor, f.lqip)}><img class="smooth-img" data-smooth-img src="${esc(chosen)}"${srcset} alt="${esc(opts.alt ?? f.name ?? 'Dish photo')}" width="${w}" height="${h}" ${loadAttrs} data-neutral-fallback="tile"></span>`;
 }
 
-/* Compact 4:3 thumbnail (480px thumb source, explicit 56x42 box) */
 function dishThumbHtml(it) {
   const thumb = it?.thumbPath || it?.imagePath || '';
   if (!thumb) {
@@ -122,7 +151,6 @@ function dishThumbHtml(it) {
   return `<img class="item-thumb smooth-img" data-smooth-img src="${esc(thumb)}" alt="${esc(it.name || '')}" width="56" height="42" loading="lazy" decoding="async" data-neutral-fallback="sm">`;
 }
 
-/* Combo visual: explicit local combo photo -> side-by-side collage of 480px item thumbs -> neutral fallback tile */
 function comboMediaHtml(cb) {
   if (cb?.photo) {
     const p = relUrl(cb.photo);
@@ -140,7 +168,6 @@ function comboMediaHtml(cb) {
   return `<div class="dish-fallback-tile" role="img" aria-label="No photo available for ${esc(cb?.title || 'combo')}"><i class="bi bi-image" aria-hidden="true"></i><span>No photo</span></div>`;
 }
 
-/* Stall cover metadata: hero uses 960px (`full: true`), stall cards use 480px thumb (`full: false`) */
 function stallCoverMeta(v, stallFoods = [], full = false) {
   if (v?.coverImage) return { url: v.coverImage, avgColor: '#3a2024', lqip: '' };
   if (v?.banner) return { url: v.banner, avgColor: '#3a2024', lqip: '' };
@@ -157,7 +184,6 @@ function stallCoverUrl(v, stallFoods = [], full = false) {
   return stallCoverMeta(v, stallFoods, full).url;
 }
 
-/* Pre-decode critical above-the-fold image URLs in memory with a ~600ms cap so cards reveal together */
 function predecodeUrls(urls, timeoutMs = 600) {
   const clean = [...new Set((urls || []).filter(Boolean))].slice(0, 6);
   if (!clean.length) return Promise.resolve();
@@ -176,7 +202,6 @@ function predecodeUrls(urls, timeoutMs = 600) {
   return Promise.race([Promise.allSettled(jobs), sleep(timeoutMs)]);
 }
 
-/* Activate smooth decode + .3s opacity fade on all rendered [data-smooth-img] elements */
 function hydrateSmoothImages(root = document) {
   const imgs = root.querySelectorAll('img[data-smooth-img]');
   imgs.forEach(img => {
@@ -205,7 +230,7 @@ function hydrateSmoothImages(root = document) {
   });
 }
 
-/* ---- API layer: Single-request SWR + ETag + In-Memory Cache ---- */
+/* ---- API layer: Single-request SWR + ETag + Voucher Endpoints ---- */
 const STAFF = B.role === 'vendor' || B.role === 'admin';
 const ST_IN = { 'Pending Payment': 'pending', 'Confirmed': 'pending', 'Preparing': 'preparing', 'Ready for Pickup': 'ready', 'Completed': 'completed', 'Cancelled': 'rejected' };
 const when = t => String(t || '').replace(' ', 'T');
@@ -293,6 +318,11 @@ const mapOrder = o => ({
   type: o.order_type,
   customer: o.customer_name,
   pay: o.payment_method,
+  subtotal: +(o.subtotal ?? o.total ?? 0),
+  discountAmount: +(o.discount_amount || 0),
+  discountTotal: +(o.discount_total || 0),
+  voucherCode: o.voucher_code || '',
+  voucherId: o.voucher_id ? +o.voucher_id : null,
   total: +o.total,
   status: ST_IN[o.order_status] || o.order_status,
   orderStatus: o.order_status,
@@ -344,13 +374,16 @@ const API = {
     if (r.status === 419 && !o.retried) { _csrf = null; return this.f(t, { ...o, retried: true }) }
     if (!r.ok || !j || j.success === false) {
       if (r.status === 401 && STAFF && B.page !== 'login') { sessionStorage.removeItem('wmsu_session'); location = 'login.html'; throw new Error('Please log in.') }
-      const fe = j && j.errors && Object.values(j.errors)[0]; throw new Error(((j && j.error) || 'Request failed (' + r.status + ').') + (fe ? ' ' + fe : ''))
+      const fe = j && j.errors && Object.values(j.errors)[0];
+      const err = new Error((j && j.error) || fe || ('Request failed (' + r.status + ').'));
+      err.status = r.status;
+      err.fields = (j && j.errors) || {};
+      throw err;
     }
     if (o.withMeta) return { data: j.data, etag: r.headers.get('ETag') || '' };
     return j.data
   },
 
-  /* Single combined request for customer pages with ETag + In-Memory + sessionStorage SWR */
   async kioskData(opts = {}) {
     const cached = getCachedKiosk();
     const now = Date.now();
@@ -425,6 +458,22 @@ const API = {
     try { sessionStorage.removeItem(SWR_KEY) } catch { }
   },
 
+  async applyVoucher(code, items, customerName = '') {
+    return this.f('voucher_apply', {
+      m: 'POST',
+      b: {
+        code: String(code || '').replace(/\s+/g, '').toUpperCase(),
+        cart: (items || []).map(i => ({ food_id: +i.id, qty: +i.qty })),
+        customer_name: customerName || '',
+        device_id: getDeviceId()
+      }
+    });
+  },
+
+  async voucherRedemptions(id) {
+    return this.f('vouchers', { q: { redemptions: id } });
+  },
+
   async me() { return (await this.f('auth')).user },
   async list(t) {
     if (B.role === 'customer' && ['vendors', 'categories', 'foods', 'settings'].includes(t)) {
@@ -444,6 +493,29 @@ const API = {
         const [rows, cs] = await Promise.all([this.f('foods', STAFF ? { q: { manage: 1 } } : {}), this.list('categories')]);
         return rows.map(f => mapFoodRow(f, cs));
       }
+      case 'vouchers': {
+        return (await this.f('vouchers')).map(v => ({
+          id: +v.id,
+          code: v.code,
+          description: v.description || '',
+          discountType: v.discount_type,
+          discountValue: +v.discount_value,
+          maxDiscount: v.max_discount != null ? +v.max_discount : null,
+          minSpend: +(v.min_spend || 0),
+          scope: v.scope,
+          vendorId: v.vendor_id != null ? +v.vendor_id : null,
+          vendorName: v.vendor_name ? cleanStallName(v.vendor_name) : '',
+          startsAt: v.starts_at ? when(v.starts_at) : '',
+          expiresAt: v.expires_at ? when(v.expires_at) : '',
+          usageLimit: v.usage_limit != null ? +v.usage_limit : null,
+          perCustomerLimit: +(v.per_customer_limit || 1),
+          perCustomerWindow: v.per_customer_window || 'ever',
+          usedCount: +(v.used_count || 0),
+          totalDiscountGiven: +(v.total_discount_given || 0),
+          isActive: !!+v.is_active,
+          createdAt: when(v.created_at)
+        }));
+      }
       case 'orders': return B.role === 'customer' ? [] : (await this.f('orders')).map(mapOrder);
       case 'payments': return (await this.f('payments')).map(p => ({
         id: +p.id,
@@ -453,6 +525,9 @@ const API = {
         customer: p.customer_name || '',
         vendorId: +p.vendor_id,
         method: p.method,
+        subtotal: +(p.subtotal ?? p.amount ?? 0),
+        discountAmount: +(p.discount_amount || 0),
+        voucherCode: p.voucher_code || '',
         amount: +p.amount,
         status: p.status,
         ref: p.reference || '',
@@ -476,6 +551,9 @@ const API = {
         const b = pick({ name: it.name, description: it.desc, price: it.price, stock_qty: it.stockQty, is_available: it.available, category_id: it.catId });
         return id ? this.f('foods', { m: 'PATCH', q: { id }, b }) : this.f('foods', { m: 'POST', b: { ...b, vendor_id: it.vendorId } })
       }
+      case 'vouchers': {
+        return id ? this.f('vouchers', { m: 'PATCH', q: { id }, b: it }) : this.f('vouchers', { m: 'POST', b: it });
+      }
       case 'vendors': return id ? this.f('vendors', { m: 'PATCH', q: { id }, b: pick({ name: it.name, description: it.desc, phone: it.phone, is_open: it.open, status: it.status, gcash_enabled: it.gcashEnabled, gcash_account_name: it.gcashAccountName }) }) : this.f('vendors', { m: 'POST', b: it });
       case 'applications': return this.f('vendors', { m: 'PATCH', q: { id }, b: { status: it.status === 'approved' ? 'active' : 'rejected' } });
       case 'users': return id ? this.f('users', { m: 'PATCH', q: { id }, b: pick({ status: it.status, ban_reason: it.ban_reason }) }) : this.f('users', { m: 'POST', b: { name: it.name, email: it.email, password: it.password, role: it.role } });
@@ -483,7 +561,7 @@ const API = {
       case 'orders': return id ? this.setStatus(id, it.status, it.reason) : this.place(it);
     }throw new Error('Unknown resource: ' + t)
   },
-  async remove(t, id) { this.invalidateKioskCache(); if (!['categories', 'foods', 'users', 'vendors'].includes(t)) throw new Error('Cannot delete ' + t); return this.f(t, { m: 'DELETE', q: { id } }) },
+  async remove(t, id) { this.invalidateKioskCache(); if (!['categories', 'foods', 'users', 'vendors', 'vouchers'].includes(t)) throw new Error('Cannot delete ' + t); return this.f(t, { m: 'DELETE', q: { id } }) },
   async place(it) {
     this.invalidateKioskCache();
     const payload = {
@@ -491,7 +569,9 @@ const API = {
       guest_name: it.customer,
       items: it.items.map(i => ({ food_id: i.id, qty: i.qty })),
       stall_payments: it.stallPayments || {},
-      payment_method: it.pay || 'cash'
+      payment_method: it.pay || 'cash',
+      voucher_code: it.voucherCode || '',
+      device_id: getDeviceId()
     };
     const proofs = it.proofs || {};
     const hasFiles = Object.values(proofs).some(Boolean);
@@ -506,7 +586,16 @@ const API = {
     } else {
       r = await this.f('orders', { m: 'POST', b: payload });
     }
-    return { id: r.id, no: r.order_no, orders: r.orders || [], code: r.track_code || null, token: r.checkout_token || '', total: +r.total };
+    return {
+      id: r.id,
+      no: r.order_no,
+      orders: r.orders || [],
+      code: r.track_code || null,
+      token: r.checkout_token || '',
+      voucherCode: r.voucher_code || '',
+      discountTotal: +(r.discount_total || 0),
+      total: +r.total
+    };
   },
   async setStatus(id, s, reason) {
     const o = await this.f('orders', { q: { id } }), patch = b => this.f('orders', { m: 'PATCH', q: { id }, b });
@@ -531,7 +620,7 @@ const API = {
   }
 };
 
-/* ---- Multi-Stall Cart (localStorage) — Syncs live DB imagePath/thumbPath/LQIP ---- */
+/* ---- Multi-Stall Cart (localStorage) ---- */
 const cart = {
   get: () => store.get('cart2', { items: [], notes: {} }),
   save(c, bump = false) { store.set('cart2', c); updateCart(bump) },
@@ -615,7 +704,7 @@ function updateCart(bump = false) {
   }
 }
 
-/* ---- Page-Specific Zero-CLS Skeletons (Exact layout, grid, card & hero heights) ---- */
+/* ---- Page-Specific Zero-CLS Skeletons ---- */
 function menuCardSkeletons(count = 4) {
   return Array.from({ length: count }, () => `
     <div class="col-6 col-lg-4 col-xl-3">
@@ -713,7 +802,7 @@ const empty = (i, m, a = '') => `<div class="state"><i class="bi bi-${i}" aria-h
 
 const SB = {
   pending: 'pending', preparing: 'preparing', ready: 'ready', completed: 'success', rejected: 'danger',
-  active: 'success', banned: 'danger', suspended: 'danger', approved: 'success',
+  active: 'success', inactive: 'neutral', expired: 'danger', banned: 'danger', suspended: 'danger', approved: 'success',
   Paid: 'success', Unpaid: 'neutral', Pending: 'pending', submitted: 'pending', 'Pending Verification': 'pending',
   Failed: 'danger', Rejected: 'danger', Refunded: 'neutral', 'Open now': 'success', Closed: 'neutral', unavailable: 'danger',
   'Pending Payment': 'pending', Confirmed: 'preparing', 'Ready for Pickup': 'ready', Completed: 'success', Cancelled: 'danger'
@@ -762,7 +851,7 @@ function toast(m, t = 'dark', undoFn = null) {
 function modal(title, body, ok = 'Confirm', cls = 'btn-wmsu', showCancel = true) {
   return new Promise(res => {
     const d = document.createElement('div'); d.className = 'modal fade';
-    d.innerHTML = `<div class="modal-dialog modal-dialog-centered"><form class="modal-content" novalidate><div class="modal-header"><h5 class="modal-title fw-bold">${title}</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body">${body}</div><div class="modal-footer">${showCancel ? '<button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>' : ''}<button class="btn ${cls} px-4">${ok}</button></div></form></div>`;
+    d.innerHTML = `<div class="modal-dialog modal-dialog-centered"><form class="modal-content" novalidate><div class="modal-header"><h5 class="modal-title fw-bold">${title}</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body">${body}</div><div class="modal-footer">${showCancel ? '<button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>' : ''}<button type="submit" class="btn ${cls} px-4">${ok}</button></div></form></div>`;
     document.body.append(d); const m = new bootstrap.Modal(d); let out = null;
     d.querySelector('form').onsubmit = e => { e.preventDefault(); if (!e.target.checkValidity()) { e.target.classList.add('was-validated'); return } out = Object.fromEntries(new FormData(e.target)); m.hide() };
     d.addEventListener('hidden.bs.modal', () => { d.remove(); res(out) }); m.show()
@@ -789,12 +878,12 @@ function confirmBox(msg, ok = 'Confirm', title = 'Please confirm') {
 function onForm(sel, fn) {
   const f = $(sel); f.addEventListener('submit', async e => {
     e.preventDefault(); if (!f.checkValidity()) { f.classList.add('was-validated'); return }
-    const b = f.querySelector('button:not([type=button])'); b && (b.disabled = true); try { await fn(Object.fromEntries(new FormData(f))) } catch (x) { toast('Something went wrong: ' + x.message, 'danger') } b && (b.disabled = false)
+    const b = f.querySelector('button[type="submit"], button:not([type])'); b && (b.disabled = true); try { await fn(Object.fromEntries(new FormData(f))) } catch (x) { toast('Something went wrong: ' + x.message, 'danger') } b && (b.disabled = false)
   })
 }
 document.addEventListener('click', async e => { const b = e.target.closest('[data-act]'); if (b && acts[b.dataset.act]) { try { await acts[b.dataset.act](b.dataset, b) } catch (x) { if (b.type === 'checkbox') b.checked = !b.checked; toast(x.message, 'danger') } } });
 
-/* Global broken-image handler -> swaps broken media to neutral fallback tile */
+/* Global broken-image handler */
 document.addEventListener('error', e => {
   const img = e.target;
   if (!img || img.tagName !== 'IMG') return;
@@ -847,7 +936,7 @@ function initKioskIdle() {
         if (dlg.open) dlg.close();
         dlg.remove();
         _idleDlg = null;
-        if (clearIt) { cart.clear(); localStorage.removeItem('draft'); toast('Session cleared due to inactivity.'); if (B.page !== 'vendors') location = 'vendors.html'; else refresh() }
+        if (clearIt) { cart.clear(); voucherStore.clear(); localStorage.removeItem('draft'); toast('Session cleared due to inactivity.'); if (B.page !== 'vendors') location = 'vendors.html'; else refresh() }
         else resetIdle();
       };
       dlg.querySelector('[data-stay]').onclick = () => closeIdle(false);
@@ -868,8 +957,8 @@ function initKioskIdle() {
 /* ---- Shell: reusable header / sidebar / multi-column footer ---- */
 const NAV = {
   customer: [['vendors.html', 'shop', 'Stalls & Menu'], ['tracking.html', 'geo-alt', 'Track Order'], ['history.html', 'clock-history', 'History']],
-  vendor: [['dashboard', 'speedometer2', 'Dashboard'], ['orders', 'bell', 'Incoming Orders'], ['menu', 'egg-fried', 'Food Menu'], ['categories', 'tags', 'Categories'], ['reports', 'graph-up', 'Sales Reports'], ['profile', 'person-badge', 'Profile']],
-  admin: [['dashboard', 'speedometer2', 'Dashboard'], ['users', 'people', 'Users'], ['vendors', 'shop', 'Vendors'], ['foods', 'egg-fried', 'Food Items'], ['categories', 'tags', 'Categories'], ['orders', 'receipt', 'Orders'], ['payments', 'credit-card', 'Payments'], ['reports', 'graph-up', 'Reports'], ['settings', 'gear', 'Settings']]
+  vendor: [['dashboard', 'speedometer2', 'Dashboard'], ['orders', 'bell', 'Incoming Orders'], ['menu', 'egg-fried', 'Food Menu'], ['categories', 'tags', 'Categories'], ['vouchers', 'ticket-perforated', 'Vouchers'], ['reports', 'graph-up', 'Sales Reports'], ['profile', 'person-badge', 'Profile']],
+  admin: [['dashboard', 'speedometer2', 'Dashboard'], ['users', 'people', 'Users'], ['vendors', 'shop', 'Vendors'], ['foods', 'egg-fried', 'Food Items'], ['categories', 'tags', 'Categories'], ['vouchers', 'ticket-perforated', 'Vouchers'], ['orders', 'receipt', 'Orders'], ['payments', 'credit-card', 'Payments'], ['reports', 'graph-up', 'Reports'], ['settings', 'gear', 'Settings']]
 };
 
 const brand = (t, href = `${ROOT}index.html`) => `<a class="brand" href="${href}"><img class="logo-img" src="${ROOT}assets/img/wmsu-logo.png" width="42" height="42" alt="WMSU seal"><div class="brand-text"><span class="brand-name">WMSU</span><small class="brand-sub">${t}</small></div></a>`;
@@ -964,7 +1053,6 @@ function shell() {
   host.innerHTML = `<aside class="side no-print"><div class="side-header">${brand(role === 'admin' ? 'Admin Portal' : 'Vendor Portal')}</div><hr class="side-divider d-none d-lg-block"><nav class="side-nav" aria-label="Portal">${NAV[role].map(n => `<a class="${n[0] === page || (page.includes('food') && n[0] === 'menu') ? 'active' : ''}" href="${n[0]}.html"><i class="bi bi-${n[1]}" aria-hidden="true"></i> <span>${n[2]}</span></a>`).join('')}</nav></aside><div class="content"><div class="top2 no-print"><h5 class="mb-0 fw-bold">${title}</h5><div class="d-flex align-items-center gap-3"><span class="text-muted small d-none d-sm-inline"><i class="bi bi-person-circle text-wmsu me-1" aria-hidden="true"></i> ${esc(s.name)}</span><button class="btn btn-outline-wmsu btn-sm" data-act="logout"><i class="bi bi-box-arrow-right me-1" aria-hidden="true"></i> Logout</button></div></div><main id="view" class="p-4" aria-busy="true">${pageSkeleton(page)}</main></div>`
 }
 
-/* Mount shell & page-accurate skeleton immediately as deferred script executes (before first paint) */
 if (B.role) {
   if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   shell();
@@ -1002,7 +1090,7 @@ if (typeof PAGES[B.role]?.[B.page] === 'function') {
   setTimeout(() => boot(), 0);
 }
 
-/* ---- Shared Staff Pages ---- */
+/* ---- Shared Staff Pages (Login, Categories, Food Form, Vouchers Manager) ---- */
 function loginPage(role, v) {
   if (SES()?.role === role) { location = 'dashboard.html'; return }
   v.innerHTML = `<div class="login-card card p-4"><div class="text-center mb-3"><img class="logo-img lg" src="${ROOT}assets/img/wmsu-logo.png" alt="WMSU seal"><h1 class="h4 mt-3 fw-bold">${role === 'admin' ? 'Admin' : 'Vendor'} Login</h1></div><form id="lf" novalidate><div class="mb-3"><label class="form-label" for="loginEmail">Email</label><input id="loginEmail" type="email" name="u" class="form-control" autocomplete="username" required><div class="invalid-feedback">Enter your email address.</div></div><div class="mb-3"><label class="form-label" for="pwInput">Password</label><div class="pw-wrap"><input type="password" name="p" id="pwInput" class="form-control" minlength="8" autocomplete="current-password" required><button type="button" class="pw-toggle" id="pwToggle" aria-label="Show password" aria-pressed="false"><i class="bi bi-eye" aria-hidden="true"></i></button></div><div class="invalid-feedback">Password must be at least 8 characters.</div></div><button class="btn btn-wmsu btn-lg w-100">Sign in</button></form><p class="small text-muted text-center mt-3 mb-1">Use the account issued by the canteen administrator.</p><div class="text-center mt-2"><a class="small text-wmsu" href="${ROOT}index.html">&larr; Back to home</a></div></div>`;
@@ -1026,3 +1114,421 @@ function foodForm(v, vendorId) {
     onForm('#ff', async d => { if (d.image && d.image.size > 2 * 1024 * 1024) return toast('Photo must be 2 MB or smaller.', 'danger'); const stk = d.stockQty === '' ? null : +d.stockQty; const r = await API.save('foods', { id: id || undefined, vendorId: id ? f.vendorId : vendorId, name: d.name, desc: d.desc, catId: +d.catId, price: +d.price, stockQty: stk, available: !!d.available }); if (d.image && d.image.size) await API.upload(id || r.id, d.image); toast('Food item saved', 'success'); setTimeout(() => location = (B.role === 'admin' ? 'foods' : 'menu') + '.html', 500) })
   })
 }
+
+/* ---- Shared Admin & Vendor Voucher Management Page ---- */
+let _staffVouchersCache = [], _staffVendorsCache = [];
+
+function randomVoucherCode(len = 8) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const b = new Uint8Array(len);
+  crypto.getRandomValues(b);
+  return Array.from(b, x => chars[x % chars.length]).join('');
+}
+
+function isVoucherExpired(v) {
+  return !!(v.expiresAt && new Date(v.expiresAt).getTime() < Date.now());
+}
+
+function expiryChipHtml(v) {
+  if (!v.expiresAt) return `<span class="vch-meta-chip"><i class="bi bi-infinity" aria-hidden="true"></i> No expiry</span>`;
+  const diffMs = new Date(v.expiresAt).getTime() - Date.now();
+  if (diffMs < 0) return `<span class="badge-status badge-danger">Expired</span>`;
+  const days = Math.ceil(diffMs / 86400000);
+  if (days <= 3) return `<span class="badge-status badge-pending"><i class="bi bi-clock" aria-hidden="true"></i> Expires in ${days}d</span>`;
+  return `<span class="vch-meta-chip"><i class="bi bi-calendar-event" aria-hidden="true"></i> Expires in ${days} day${days === 1 ? '' : 's'}</span>`;
+}
+
+function toDatetimeLocal(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function openVoucherEditor(seed = null, isDuplicate = false) {
+  const isVendor = B.role === 'vendor';
+  const ownVid = isVendor ? SES()?.vendorId : null;
+  const ownVendorName = isVendor ? (_staffVendorsCache.find(x => x.id === ownVid)?.name || 'My Stall') : '';
+
+  const init = seed ? {
+    id: isDuplicate ? null : seed.id,
+    code: isDuplicate ? (seed.code.slice(0, 15) + 'COPY').slice(0, 20) : seed.code,
+    description: seed.description || '',
+    discountType: seed.discountType || 'percent',
+    discountValue: seed.discountValue ?? 10,
+    maxDiscount: seed.maxDiscount ?? '',
+    minSpend: seed.minSpend ?? 0,
+    scope: isVendor ? 'vendor' : (seed.scope || 'all'),
+    vendorId: isVendor ? ownVid : (seed.vendorId || (_staffVendorsCache[0]?.id || '')),
+    startsAt: toDatetimeLocal(seed.startsAt),
+    expiresAt: toDatetimeLocal(seed.expiresAt),
+    usageLimit: seed.usageLimit ?? '',
+    perCustomerLimit: seed.perCustomerLimit ?? 1,
+    perCustomerWindow: seed.perCustomerWindow || 'ever',
+    isActive: isDuplicate ? true : !!seed.isActive
+  } : {
+    id: null,
+    code: '',
+    description: '',
+    discountType: 'percent',
+    discountValue: 10,
+    maxDiscount: 30,
+    minSpend: 50,
+    scope: isVendor ? 'vendor' : 'all',
+    vendorId: isVendor ? ownVid : (_staffVendorsCache[0]?.id || ''),
+    startsAt: toDatetimeLocal(new Date().toISOString()),
+    expiresAt: toDatetimeLocal(new Date(Date.now() + 30 * 86400000).toISOString()),
+    usageLimit: '',
+    perCustomerLimit: 1,
+    perCustomerWindow: 'ever',
+    isActive: true
+  };
+
+  const el = document.createElement('div');
+  el.className = 'modal fade';
+  el.innerHTML = `
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+      <form class="modal-content" novalidate>
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold"><i class="bi bi-ticket-perforated text-wmsu me-1" aria-hidden="true"></i> ${init.id ? 'Edit Voucher' : isDuplicate ? 'Duplicate Voucher' : 'Create Voucher'}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label" for="vfCode">Voucher Code (4–20 A–Z, 0–9) <span class="text-danger" aria-hidden="true">*</span></label>
+              <div class="d-flex gap-2">
+                <input id="vfCode" name="code" class="form-control voucher-input" value="${esc(init.code)}" minlength="4" maxlength="20" pattern="[A-Z0-9]{4,20}" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. WELCOME10" required>
+                <button type="button" class="btn btn-light flex-shrink-0" id="vfGenBtn"><i class="bi bi-shuffle" aria-hidden="true"></i> Random</button>
+              </div>
+              <div class="form-text">Uppercase letters and digits only, 4–20 characters.</div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label" for="vfDesc">Description</label>
+              <input id="vfDesc" name="description" class="form-control" maxlength="255" value="${esc(init.description)}" placeholder="e.g. 10% off campus meals">
+            </div>
+
+            <div class="col-sm-4">
+              <label class="form-label" for="vfType">Discount Type</label>
+              <select id="vfType" name="discount_type" class="form-select">
+                <option value="percent" ${init.discountType === 'percent' ? 'selected' : ''}>Percentage (%)</option>
+                <option value="fixed" ${init.discountType === 'fixed' ? 'selected' : ''}>Fixed Peso (₱)</option>
+              </select>
+            </div>
+            <div class="col-sm-4">
+              <label class="form-label" for="vfVal">Discount Value <span class="text-danger" aria-hidden="true">*</span></label>
+              <input id="vfVal" type="number" name="discount_value" class="form-control" min="0.01" max="${init.discountType === 'percent' ? '100' : '50000'}" step="0.01" value="${esc(init.discountValue)}" required>
+            </div>
+            <div class="col-sm-4" id="vfCapWrap">
+              <label class="form-label" for="vfCap">Max Cap (₱) <span class="text-muted fw-normal">(opt.)</span></label>
+              <input id="vfCap" type="number" name="max_discount" class="form-control" min="1" step="0.01" value="${esc(init.maxDiscount)}" placeholder="No cap" ${init.discountType === 'fixed' ? 'disabled' : ''}>
+            </div>
+
+            <div class="col-sm-4">
+              <label class="form-label" for="vfMin">Minimum Spend (₱)</label>
+              <input id="vfMin" type="number" name="min_spend" class="form-control" min="0" step="0.01" value="${esc(init.minSpend)}">
+            </div>
+            ${isVendor ? `
+              <div class="col-sm-8">
+                <label class="form-label">Voucher Scope</label>
+                <input class="form-control bg-light" value="Stall only — ${esc(cleanStallName(ownVendorName))}" disabled>
+              </div>
+            ` : `
+              <div class="col-sm-4">
+                <label class="form-label" for="vfScope">Scope</label>
+                <select id="vfScope" name="scope" class="form-select">
+                  <option value="all" ${init.scope === 'all' ? 'selected' : ''}>All Campus Stalls</option>
+                  <option value="vendor" ${init.scope === 'vendor' ? 'selected' : ''}>Single Stall Only</option>
+                </select>
+              </div>
+              <div class="col-sm-4" id="vfVendorWrap">
+                <label class="form-label" for="vfVendor">Target Stall</label>
+                <select id="vfVendor" name="vendor_id" class="form-select" ${init.scope === 'all' ? 'disabled' : ''}>
+                  ${_staffVendorsCache.map(vd => `<option value="${vd.id}" ${+init.vendorId === vd.id ? 'selected' : ''}>${esc(cleanStallName(vd.name))}</option>`).join('')}
+                </select>
+              </div>
+            `}
+
+            <div class="col-sm-6">
+              <label class="form-label" for="vfStart">Starts At <span class="text-muted fw-normal">(optional)</span></label>
+              <input id="vfStart" type="datetime-local" name="starts_at" class="form-control" value="${esc(init.startsAt)}">
+            </div>
+            <div class="col-sm-6">
+              <label class="form-label" for="vfExp">Expires At <span class="text-muted fw-normal">(optional)</span></label>
+              <input id="vfExp" type="datetime-local" name="expires_at" class="form-control" value="${esc(init.expiresAt)}">
+            </div>
+
+            <div class="col-sm-4">
+              <label class="form-label" for="vfLimit">Total Usage Limit <span class="text-muted fw-normal">(opt.)</span></label>
+              <input id="vfLimit" type="number" name="usage_limit" class="form-control" min="1" step="1" value="${esc(init.usageLimit)}" placeholder="Unlimited">
+            </div>
+            <div class="col-sm-4">
+              <label class="form-label" for="vfPerCust">Per-Customer Limit</label>
+              <input id="vfPerCust" type="number" name="per_customer_limit" class="form-control" min="1" max="100" step="1" value="${esc(init.perCustomerLimit)}" required>
+            </div>
+            <div class="col-sm-4">
+              <label class="form-label" for="vfWindow">Customer Window</label>
+              <select id="vfWindow" name="per_customer_window" class="form-select">
+                <option value="ever" ${init.perCustomerWindow === 'ever' ? 'selected' : ''}>Total per customer</option>
+                <option value="daily" ${init.perCustomerWindow === 'daily' ? 'selected' : ''}>Per customer per day</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-check form-switch mt-3">
+            <input class="form-check-input" type="checkbox" id="vfActive" name="is_active" ${init.isActive ? 'checked' : ''}>
+            <label class="form-check-label fw-semibold" for="vfActive">Voucher is active and redeemable</label>
+          </div>
+          <div id="vfErr" class="alert alert-danger small mt-3 mb-0 d-none" role="alert"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-wmsu px-4" id="vfSaveBtn">${init.id ? 'Save Changes' : 'Create Voucher'}</button>
+        </div>
+      </form>
+    </div>`;
+
+  document.body.append(el);
+  const m = new bootstrap.Modal(el);
+  const codeInp = $('#vfCode', el), typeSel = $('#vfType', el), valInp = $('#vfVal', el), capInp = $('#vfCap', el), scopeSel = $('#vfScope', el), venSel = $('#vfVendor', el), errBox = $('#vfErr', el);
+
+  codeInp.oninput = () => {
+    const c = codeInp.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 20);
+    if (codeInp.value !== c) codeInp.value = c;
+  };
+  $('#vfGenBtn', el).onclick = () => { codeInp.value = randomVoucherCode(8); codeInp.focus() };
+  typeSel.onchange = () => {
+    const isPct = typeSel.value === 'percent';
+    valInp.max = isPct ? '100' : '50000';
+    capInp.disabled = !isPct;
+    if (!isPct) capInp.value = '';
+  };
+  if (scopeSel && venSel) {
+    scopeSel.onchange = () => { venSel.disabled = scopeSel.value !== 'vendor' };
+  }
+
+  el.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    errBox.classList.add('d-none');
+    const code = codeInp.value.trim().toUpperCase();
+    if (!/^[A-Z0-9]{4,20}$/.test(code)) {
+      errBox.textContent = 'Voucher code must be 4–20 uppercase letters or numbers (A–Z, 0–9).';
+      errBox.classList.remove('d-none');
+      codeInp.focus();
+      return;
+    }
+    const dtype = typeSel.value;
+    const dval = parseFloat(valInp.value);
+    if (!Number.isFinite(dval) || dval <= 0 || (dtype === 'percent' && dval > 100)) {
+      errBox.textContent = dtype === 'percent' ? 'Percent discount must be between 0.01% and 100%.' : 'Fixed discount must be greater than ₱0.';
+      errBox.classList.remove('d-none');
+      valInp.focus();
+      return;
+    }
+    const sAt = $('#vfStart', el).value;
+    const eAt = $('#vfExp', el).value;
+    if (sAt && eAt && new Date(eAt) <= new Date(sAt)) {
+      errBox.textContent = 'Expiry date must be later than the start date.';
+      errBox.classList.remove('d-none');
+      $('#vfExp', el).focus();
+      return;
+    }
+
+    const payload = {
+      id: init.id || undefined,
+      code,
+      description: $('#vfDesc', el).value.trim(),
+      discount_type: dtype,
+      discount_value: dval,
+      max_discount: dtype === 'percent' && capInp.value !== '' ? parseFloat(capInp.value) : null,
+      min_spend: $('#vfMin', el).value !== '' ? parseFloat($('#vfMin', el).value) : 0,
+      scope: isVendor ? 'vendor' : scopeSel.value,
+      vendor_id: isVendor ? ownVid : (scopeSel.value === 'vendor' ? +venSel.value : null),
+      starts_at: sAt || null,
+      expires_at: eAt || null,
+      usage_limit: $('#vfLimit', el).value !== '' ? parseInt($('#vfLimit', el).value, 10) : null,
+      per_customer_limit: parseInt($('#vfPerCust', el).value || '1', 10),
+      per_customer_window: $('#vfWindow', el).value,
+      is_active: $('#vfActive', el).checked ? 1 : 0
+    };
+
+    const btn = $('#vfSaveBtn', el);
+    btn.disabled = true;
+    try {
+      await API.save('vouchers', payload);
+      m.hide();
+      toast(init.id ? 'Voucher updated' : 'Voucher created', 'success');
+      refresh();
+    } catch (err) {
+      errBox.textContent = err.message;
+      errBox.classList.remove('d-none');
+      btn.disabled = false;
+    }
+  };
+
+  el.addEventListener('hidden.bs.modal', () => el.remove());
+  m.show();
+}
+
+async function openRedemptionsModal(id) {
+  const data = await API.voucherRedemptions(id);
+  const v = data.voucher;
+  const list = data.redemptions || [];
+  const el = document.createElement('div');
+  el.className = 'modal fade';
+  el.innerHTML = `
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold"><i class="bi bi-journal-check text-wmsu me-1" aria-hidden="true"></i> Redemptions · <code>${esc(v.code)}</code></h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div class="row g-3 mb-3">
+            <div class="col-sm-6">
+              <div class="card bg-light p-3 border">
+                <small class="text-muted">Redemptions Used</small>
+                <strong class="fs-4">${v.used_count}${v.usage_limit != null ? ` / ${v.usage_limit}` : ' (Unlimited)'}</strong>
+              </div>
+            </div>
+            <div class="col-sm-6">
+              <div class="card bg-light p-3 border">
+                <small class="text-muted">Total Discount Given</small>
+                <strong class="fs-4 text-discount">${peso(data.total_discount_given)}</strong>
+              </div>
+            </div>
+          </div>
+          ${list.length ? `
+            <div class="table-responsive border rounded">
+              <table class="table table-sm table-hover mb-0">
+                <thead><tr><th scope="col">Order</th><th scope="col">Customer</th><th scope="col">Date</th><th scope="col" class="text-end">Discount Given</th></tr></thead>
+                <tbody>
+                  ${list.map(r => `
+                    <tr>
+                      <td><b>#${esc(r.order_no || r.order_id)}</b>${r.order_code ? ` <small class="text-muted">(${esc(r.order_code)})</small>` : ''}</td>
+                      <td>${esc(r.customer_name || '-')}</td>
+                      <td><small class="text-muted">${fmt(when(r.created_at))}</small></td>
+                      <td class="text-end text-discount">-${peso(r.discount_amount)}</td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : empty('ticket-perforated', 'No redemptions recorded for this voucher yet.')}
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-wmsu px-4" data-bs-dismiss="modal">Close</button>
+        </div>
+      </div>
+    </div>`;
+  document.body.append(el);
+  const m = new bootstrap.Modal(el);
+  el.addEventListener('hidden.bs.modal', () => el.remove());
+  m.show();
+}
+
+async function staffVouchersPage(v) {
+  const isVendor = B.role === 'vendor';
+  const [vouchers, vendors] = await Promise.all([API.list('vouchers'), API.list('vendors')]);
+  _staffVouchersCache = vouchers;
+  _staffVendorsCache = vendors.filter(x => x.status === 'active');
+
+  let tab = 'active', qStr = '';
+
+  v.innerHTML = `
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+      <div>
+        <h4 class="fw-bold mb-1">${isVendor ? 'Stall Vouchers' : 'Campus Vouchers'}</h4>
+        <p class="text-muted small mb-0">${isVendor ? 'Create and manage discount codes exclusively for your stall.' : 'Create campus-wide or stall-specific promo codes and monitor redemptions.'}</p>
+      </div>
+      <button type="button" class="btn btn-wmsu" data-act="vchCreate"><i class="bi bi-plus-lg" aria-hidden="true"></i> Create Voucher</button>
+    </div>
+
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+      <div class="pills" id="vchTabs"></div>
+      <div class="search-box" style="max-width:340px">
+        <label for="vchSearch" class="visually-hidden">Search vouchers</label>
+        <i class="bi bi-search search-ico" aria-hidden="true"></i>
+        <input id="vchSearch" type="search" class="search-input" placeholder="Search code or description…" autocomplete="off">
+      </div>
+    </div>
+    <div id="vchTableHost"></div>`;
+
+  const renderList = () => {
+    const activeValid = x => x.isActive && !isVoucherExpired(x);
+    const counts = {
+      active: vouchers.filter(activeValid).length,
+      archived: vouchers.filter(x => !activeValid(x)).length,
+      all: vouchers.length
+    };
+    $('#vchTabs').innerHTML = [
+      ['active', `Active (${counts.active})`],
+      ['archived', `Inactive / Expired (${counts.archived})`],
+      ['all', `All (${counts.all})`]
+    ].map(([k, lbl]) => `<button type="button" class="pill ${tab === k ? 'active' : ''}" aria-pressed="${tab === k}" data-vtab="${k}">${lbl}</button>`).join('');
+
+    $('#vchTabs').querySelectorAll('[data-vtab]').forEach(btn => {
+      btn.onclick = () => { tab = btn.dataset.vtab; renderList() };
+    });
+
+    const filtered = vouchers.filter(x => {
+      if (tab === 'active' && !activeValid(x)) return false;
+      if (tab === 'archived' && activeValid(x)) return false;
+      if (qStr && !x.code.toLowerCase().includes(qStr) && !x.description.toLowerCase().includes(qStr) && !x.vendorName.toLowerCase().includes(qStr)) return false;
+      return true;
+    });
+
+    $('#vchTableHost').innerHTML = table([
+      ['Code & Description', x => `
+        <div class="d-flex align-items-center gap-1">
+          <code class="fs-6 fw-bold text-wmsu">${esc(x.code)}</code>
+          <button type="button" class="btn btn-sm btn-light py-0 px-2" data-act="copy" data-v="${esc(x.code)}" aria-label="Copy code ${esc(x.code)}"><i class="bi bi-clipboard" aria-hidden="true"></i></button>
+        </div>
+        <small class="text-muted d-block">${esc(x.description || 'No description')}</small>`],
+      ['Discount', x => `
+        <div class="fw-bold">${x.discountType === 'percent' ? `${x.discountValue}% off${x.maxDiscount != null ? ` (max ${peso(x.maxDiscount)})` : ''}` : `${peso(x.discountValue)} off`}</div>
+        <small class="text-muted">${x.minSpend > 0 ? `Min ${peso(x.minSpend)}` : 'No min spend'} · ${x.perCustomerLimit}/${x.perCustomerWindow === 'daily' ? 'cust/day' : 'cust'}</small>`],
+      ['Scope', x => x.scope === 'all'
+        ? `<span class="badge-status badge-wmsu">All stalls</span>`
+        : `<span class="vch-meta-chip"><i class="bi bi-shop text-wmsu" aria-hidden="true"></i> ${esc(x.vendorName || 'Stall #' + x.vendorId)}</span>`],
+      ['Uses', x => `
+        <div><span class="vch-meta-chip"><i class="bi bi-people" aria-hidden="true"></i> ${x.usedCount} / ${x.usageLimit != null ? x.usageLimit : '∞'}</span></div>
+        ${x.totalDiscountGiven > 0 ? `<small class="text-discount d-block mt-1">Given: ${peso(x.totalDiscountGiven)}</small>` : ''}`],
+      ['Expiry', x => expiryChipHtml(x)],
+      ['Status', x => {
+        const exp = isVoucherExpired(x);
+        return `<div class="d-flex align-items-center gap-2">
+          <div class="form-check form-switch m-0">
+            <input class="form-check-input" type="checkbox" data-act="vchToggle" data-id="${x.id}" aria-label="Toggle active state for ${esc(x.code)}" ${x.isActive ? 'checked' : ''}>
+          </div>
+          ${exp ? badge('expired') : badge(x.isActive ? 'active' : 'inactive')}
+        </div>`;
+      }],
+      ['Actions', x => `<div class="d-flex flex-wrap gap-1 justify-content-end">
+        <button type="button" class="btn btn-sm btn-light" data-act="vchRedeem" data-id="${x.id}"><i class="bi bi-list-check" aria-hidden="true"></i> Uses (${x.usedCount})</button>
+        <button type="button" class="btn btn-sm btn-light" data-act="vchEdit" data-id="${x.id}" aria-label="Edit ${esc(x.code)}"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+        <button type="button" class="btn btn-sm btn-light" data-act="vchDup" data-id="${x.id}" aria-label="Duplicate ${esc(x.code)}"><i class="bi bi-files" aria-hidden="true"></i></button>
+        <button type="button" class="btn btn-sm btn-light text-danger" data-act="vchDel" data-id="${x.id}" data-code="${esc(x.code)}" aria-label="Delete ${esc(x.code)}"><i class="bi bi-trash" aria-hidden="true"></i></button>
+      </div>`]
+    ], filtered, tab === 'active' ? 'No active non-expired vouchers match your filter.' : 'No vouchers found.');
+  };
+
+  $('#vchSearch').oninput = e => { qStr = e.target.value.trim().toLowerCase(); renderList() };
+  renderList();
+}
+
+acts.vchCreate = () => openVoucherEditor(null, false);
+acts.vchEdit = d => { const f = _staffVouchersCache.find(x => x.id === +d.id); if (f) openVoucherEditor(f, false) };
+acts.vchDup = d => { const f = _staffVouchersCache.find(x => x.id === +d.id); if (f) openVoucherEditor(f, true) };
+acts.vchRedeem = d => openRedemptionsModal(+d.id);
+acts.vchToggle = async (d, el) => {
+  await API.save('vouchers', { id: +d.id, is_active: el.checked ? 1 : 0 });
+  toast(el.checked ? 'Voucher activated' : 'Voucher deactivated', 'success');
+  refresh();
+};
+acts.vchDel = async d => {
+  if (await confirmBox(`Delete voucher <b>${esc(d.code)}</b>? Any past orders will keep their recorded discount amounts.`, 'Delete Voucher')) {
+    await API.remove('vouchers', +d.id);
+    toast('Voucher deleted');
+    refresh();
+  }
+};
