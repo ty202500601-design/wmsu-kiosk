@@ -371,23 +371,78 @@ C.vendors = async v => {
 
     v.innerHTML = `
       <div class="${isReval ? '' : 'content-fade-in'}">
+        <!-- Hero Section: Compact, task-focused entry for students between classes -->
         <section class="canteen-hero" aria-labelledby="page-title">
           <div class="canteen-hero-grid">
             <div class="canteen-hero-body">
-              <div class="hero-eyebrow">
-                <span class="hero-dot" aria-hidden="true"></span>
-                <span>${openCount} of ${vs.length} campus stalls open · ${esc(openStr)} – ${esc(closeStr)}</span>
+              <div class="hero-status-wrap">
+                <button type="button" class="hero-eyebrow hero-status-btn" id="heroStatusBtn" aria-expanded="false" aria-controls="heroStallHours">
+                  <span class="hero-dot ${openCount === 0 ? 'is-closed' : ''}" aria-hidden="true"></span>
+                  <span>${openCount} of ${vs.length} stalls open · ${esc(openStr)} – ${esc(closeStr)}</span>
+                  <i class="bi bi-chevron-down hero-status-chev" aria-hidden="true"></i>
+                </button>
+                <div class="hero-stall-hours" id="heroStallHours" hidden>
+                  <div class="hero-stall-hours-head">
+                    <span>Stall Hours Today</span>
+                    <button type="button" class="hero-hours-close" id="heroHoursClose" aria-label="Close stall hours">&times;</button>
+                  </div>
+                  <ul class="hero-stall-hours-list" role="list">
+                    ${vs.map(st => {
+                      const stOpen = st.openTime ? fmtTime12(st.openTime) : openStr;
+                      const stClose = st.closeTime ? fmtTime12(st.closeTime) : closeStr;
+                      return `<li>
+                        <a href="menu.html?vendor=${st.id}" class="hero-hours-link">
+                          <span class="hero-dot ${st.open ? '' : 'is-closed'}" aria-hidden="true"></span>
+                          <span class="hero-hours-name">${esc(st.name)}</span>
+                          <span class="hero-hours-time">${st.open ? `${esc(stOpen)} – ${esc(stClose)}` : 'Closed'}</span>
+                        </a>
+                      </li>`;
+                    }).join('')}
+                  </ul>
+                </div>
               </div>
-              <h1 id="page-title" tabindex="-1">Good Food, <em>Fresh From</em> Your Campus</h1>
-              <p>Combine rice meals, burgers, snacks, and cold drinks from multiple WMSU stalls in one cart. Pay Cash at Counter or scan GCash QR on participating stalls.</p>
+
+              <h1 id="page-title" tabindex="-1">One Cart. <em>Every Campus Stall.</em></h1>
+              <p class="hero-subline">Rice meals, burgers, snacks and cold drinks from every WMSU stall, in one order.</p>
+
+              <!-- Hero Combobox Search (debounce 200ms, '/' shortcut, Esc clear/blur, Arrow Up/Down + Enter) -->
+              <div class="hero-search-wrap" id="heroSearchWrap">
+                <div class="hero-search-box">
+                  <i class="bi bi-search hero-search-ico" aria-hidden="true"></i>
+                  <input
+                    type="search"
+                    id="heroSearchInput"
+                    class="hero-search-input"
+                    placeholder="What are you craving?"
+                    autocomplete="off"
+                    spellcheck="false"
+                    role="combobox"
+                    aria-label="Search dishes or stalls"
+                    aria-autocomplete="list"
+                    aria-expanded="false"
+                    aria-controls="heroSearchList"
+                    aria-activedescendant="">
+                  <kbd class="hero-search-kbd" aria-hidden="true">/</kbd>
+                </div>
+                <div class="hero-search-dropdown" id="heroSearchList" role="listbox" aria-label="Search suggestions" hidden></div>
+              </div>
+
               <div class="hero-actions">
-                <a href="#stalls-section" class="btn btn-warm btn-lg px-4">Order Now <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
-                <a href="#how-it-works" class="btn btn-hero-ghost btn-lg px-4"><i class="bi bi-play-circle" aria-hidden="true"></i> How It Works</a>
+                <a href="#stalls-section" class="btn btn-warm hero-btn-primary">Order Now <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+                <a href="#how-it-works" class="hero-link-secondary">How It Works <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
               </div>
+              <p class="hero-pay-note"><i class="bi bi-shield-check me-1" aria-hidden="true"></i>Cash at Counter or GCash QR</p>
             </div>
+
             ${heroMosaicDishes.length ? `
-            <div class="hero-mosaic d-none d-md-grid" aria-label="Featured campus dishes">
-              ${heroMosaicDishes.map((d, idx) => `<span class="lqip-frame"${lqipStyleAttr(d.avgColor, d.lqip)}><img class="smooth-img" data-smooth-img src="${esc(d.thumbPath || d.imagePath)}" alt="${esc(d.name)}" width="480" height="360" ${idx === 0 ? 'fetchpriority="high"' : ''} data-neutral-fallback="tile"></span>`).join('')}
+            <div class="hero-mosaic" aria-label="Featured campus dishes">
+              ${heroMosaicDishes.map((d, idx) => `
+                <a href="food-details.html?id=${d.id}" class="hero-tile">
+                  <span class="lqip-frame"${lqipStyleAttr(d.avgColor, d.lqip)}>
+                    <img class="smooth-img" data-smooth-img src="${esc(d.thumbPath || d.imagePath)}" alt="${esc(d.name)} from ${esc(d.vendorName)}" width="480" height="360" ${idx === 0 ? 'fetchpriority="high"' : ''} data-neutral-fallback="tile">
+                  </span>
+                  <span class="hero-tile-label">${esc(d.name)} · ${esc(d.vendorName)}</span>
+                </a>`).join('')}
             </div>` : ''}
           </div>
         </section>
@@ -593,10 +648,8 @@ C.vendors = async v => {
           const openAt = x.openTime ? fmtTime12(x.openTime) : '8:00 AM';
           const minP = myF.length ? Math.min(...myF.map(f => f.price)) : null;
           const above = idx < 3;
-          const staggerCls = initialStallPass ? ' stagger-card' : '';
-          const staggerStyle = initialStallPass ? ` style="--stagger-i:${Math.min(idx, 7)}"` : '';
           return `
-            <article class="stall-card ${x.open ? '' : 'is-closed'}${staggerCls}"${staggerStyle}>
+            <article class="stall-card ${x.open ? '' : 'is-closed'}">
               <div class="stall-cover">
                 ${cov.url
                   ? `<span class="lqip-frame ratio-16x9"${lqipStyleAttr(cov.avgColor, cov.lqip)}><img class="stall-cover-img smooth-img" data-smooth-img src="${esc(cov.url)}" alt="${esc(x.name)} stall cover" width="480" height="270" ${above ? '' : 'loading="lazy" decoding="async"'} data-neutral-fallback="cover"></span>`
@@ -695,16 +748,202 @@ C.vendors = async v => {
     }
     draw();
     hydrateSmoothImages(v);
+
+    /* ---- Hero Status Pill: Toggle Stall Hours Panel ---- */
+    const statusBtn = $('#heroStatusBtn'), hoursBox = $('#heroStallHours'), hoursClose = $('#heroHoursClose');
+    if (statusBtn && hoursBox) {
+      const setHoursOpen = open => {
+        statusBtn.setAttribute('aria-expanded', String(open));
+        hoursBox.hidden = !open;
+      };
+      statusBtn.onclick = e => {
+        e.stopPropagation();
+        setHoursOpen(hoursBox.hidden);
+      };
+      if (hoursClose) hoursClose.onclick = () => { setHoursOpen(false); statusBtn.focus(); };
+      document.addEventListener('click', e => {
+        if (!hoursBox.hidden && !e.target.closest('.hero-status-wrap')) setHoursOpen(false);
+      });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !hoursBox.hidden) { setHoursOpen(false); statusBtn.focus(); }
+      });
+    }
+
+    /* ---- Hero Combobox Search: 200ms debounce, '/' shortcut, Esc, Arrow Up/Down + Enter ---- */
+    const hsInput = $('#heroSearchInput'), hsList = $('#heroSearchList');
+    if (hsInput && hsList) {
+      let hsTimer = null, hsSkelTimer = null, hsActiveIdx = -1, hsItems = [], hsLoadErr = false;
+
+      const closeHs = () => {
+        hsList.hidden = true;
+        hsInput.setAttribute('aria-expanded', 'false');
+        hsInput.setAttribute('aria-activedescendant', '');
+        hsActiveIdx = -1;
+      };
+
+      const renderHsSkeleton = () => {
+        hsList.hidden = false;
+        hsInput.setAttribute('aria-expanded', 'true');
+        hsList.innerHTML = `<div class="hero-search-skel" aria-hidden="true">${Array.from({ length: 3 }, () => `<div class="skel hero-search-skel-row"></div>`).join('')}</div>`;
+      };
+
+      const runHsSearch = async (term, showFocusEmpty = false) => {
+        clearTimeout(hsSkelTimer);
+        const s = String(term || '').trim().toLowerCase();
+        if (!s && !showFocusEmpty) { closeHs(); return; }
+        hsLoadErr = false;
+        if (!fs.length && !vs.length) {
+          hsSkelTimer = setTimeout(renderHsSkeleton, 300);
+          try {
+            await API.kioskData({ force: true });
+          } catch {
+            hsLoadErr = true;
+          } finally {
+            clearTimeout(hsSkelTimer);
+          }
+        }
+        if (hsLoadErr) {
+          hsItems = [];
+          hsList.hidden = false;
+          hsInput.setAttribute('aria-expanded', 'true');
+          hsList.innerHTML = `<div class="hero-search-state"><span>Couldn't load the menu.</span> <button type="button" class="btn btn-link btn-sm p-0 text-wmsu fw-semibold" id="hsRetryBtn">Retry</button></div>`;
+          const rb = $('#hsRetryBtn');
+          if (rb) rb.onclick = () => runHsSearch(hsInput.value, true);
+          return;
+        }
+
+        const stallHits = vs
+          .filter(st => !s || st.name.toLowerCase().includes(s) || st.desc.toLowerCase().includes(s))
+          .slice(0, 2)
+          .map(st => ({
+            id: `hs-v-${st.id}`,
+            title: st.name,
+            meta: st.open ? 'Open stall' : 'Closed stall',
+            price: '',
+            href: `menu.html?vendor=${st.id}`,
+            thumb: stallCoverUrl(st, fs.filter(f => f.vendorId === st.id), false)
+          }));
+
+        const dishHits = fs
+          .filter(f => !s || f.name.toLowerCase().includes(s) || f.vendorName.toLowerCase().includes(s) || f.catName.toLowerCase().includes(s))
+          .slice(0, 6 - stallHits.length)
+          .map(f => ({
+            id: `hs-f-${f.id}`,
+            title: f.name,
+            meta: f.vendorName,
+            price: peso(f.price),
+            href: `food-details.html?id=${f.id}`,
+            thumb: f.thumbPath || f.imagePath || ''
+          }));
+
+        hsItems = [...dishHits, ...stallHits].slice(0, 6);
+        hsActiveIdx = -1;
+        hsList.hidden = false;
+        hsInput.setAttribute('aria-expanded', 'true');
+        hsInput.setAttribute('aria-activedescendant', '');
+
+        if (!hsItems.length) {
+          hsList.innerHTML = `<div class="hero-search-state"><span>No dishes found. Try 'rice' or 'burger'</span> <a href="#stalls-section" class="hero-search-browse" id="hsBrowseAll">Browse all stalls</a></div>`;
+          const ba = $('#hsBrowseAll');
+          if (ba) ba.onclick = () => closeHs();
+          return;
+        }
+
+        hsList.innerHTML = hsItems.map((it, idx) => `
+          <a href="${esc(it.href)}" id="${esc(it.id)}" role="option" aria-selected="false" class="hero-search-opt" data-hs-idx="${idx}">
+            ${it.thumb ? `<img src="${esc(it.thumb)}" alt="" width="36" height="36" class="hero-search-thumb">` : `<span class="hero-search-thumb hero-search-thumb-empty" aria-hidden="true"><i class="bi bi-shop"></i></span>`}
+            <span class="hero-search-opt-main">
+              <span class="hero-search-opt-title">${esc(it.title)}</span>
+              <span class="hero-search-opt-meta">${esc(it.meta)}</span>
+            </span>
+            ${it.price ? `<span class="hero-search-opt-price">${esc(it.price)}</span>` : `<span class="hero-search-opt-meta">Stall</span>`}
+          </a>`).join('');
+      };
+
+      const setActiveOption = idx => {
+        const opts = hsList.querySelectorAll('[role="option"]');
+        opts.forEach((el, i) => {
+          const on = i === idx;
+          el.setAttribute('aria-selected', String(on));
+          el.classList.toggle('is-active', on);
+        });
+        hsActiveIdx = idx;
+        hsInput.setAttribute('aria-activedescendant', idx >= 0 && opts[idx] ? opts[idx].id : '');
+        if (idx >= 0 && opts[idx]) opts[idx].scrollIntoView({ block: 'nearest' });
+      };
+
+      hsInput.addEventListener('input', () => {
+        clearTimeout(hsTimer);
+        hsTimer = setTimeout(() => runHsSearch(hsInput.value, false), 200);
+      });
+      hsInput.addEventListener('focus', () => runHsSearch(hsInput.value, true));
+      hsInput.addEventListener('keydown', e => {
+        const opts = hsList.querySelectorAll('[role="option"]');
+        if (e.key === 'ArrowDown') {
+          if (hsList.hidden) { runHsSearch(hsInput.value, true); return; }
+          if (!opts.length) return;
+          e.preventDefault();
+          setActiveOption((hsActiveIdx + 1) % opts.length);
+        } else if (e.key === 'ArrowUp') {
+          if (!opts.length) return;
+          e.preventDefault();
+          setActiveOption(hsActiveIdx <= 0 ? opts.length - 1 : hsActiveIdx - 1);
+        } else if (e.key === 'Enter') {
+          if (hsActiveIdx >= 0 && opts[hsActiveIdx]) {
+            e.preventDefault();
+            location = opts[hsActiveIdx].getAttribute('href');
+          } else if (opts.length) {
+            e.preventDefault();
+            location = opts[0].getAttribute('href');
+          }
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          hsInput.value = '';
+          closeHs();
+          hsInput.blur();
+        }
+      });
+
+      document.addEventListener('click', e => {
+        if (!e.target.closest('#heroSearchWrap')) closeHs();
+      });
+      document.addEventListener('keydown', e => {
+        if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) {
+          e.preventDefault();
+          hsInput.focus();
+        }
+      });
+    }
   };
 
   if (cached) {
     await renderHome(cached, false);
     API.kioskData({ force: true }).then(fresh => {
-      if (B.page === 'vendors' && fresh.sig !== cached.sig && !$('#vq')?.value) renderHome(fresh, true);
+      if (B.page === 'vendors' && fresh.sig !== cached.sig && !$('#vq')?.value && !$('#heroSearchInput')?.value) {
+        const y = window.scrollY;
+        renderHome(fresh, true).then(() => {
+          if (y > 0) window.scrollTo({ top: y, left: 0, behavior: 'instant' });
+        });
+      }
     }).catch(() => {});
   } else {
-    const fresh = await API.kioskData();
-    await renderHome(fresh, false);
+    const slowTimer = setTimeout(() => {
+      if (B.page === 'vendors' && !$('#stalls-section')) {
+        const note = document.createElement('div');
+        note.id = 'slowLoadNote';
+        note.className = 'small text-muted text-center py-2';
+        note.innerHTML = '<span class="spinner-border spinner-border-sm text-wmsu me-2" role="status" aria-hidden="true"></span>Still loading campus stalls…';
+        v.prepend(note);
+      }
+    }, 1000);
+    try {
+      const fresh = await API.kioskData();
+      clearTimeout(slowTimer);
+      await renderHome(fresh, false);
+    } catch (err) {
+      clearTimeout(slowTimer);
+      v.innerHTML = empty('exclamation-triangle', `Couldn't load campus stalls (${esc(err.message)}).`, '<button type="button" class="btn btn-wmsu mt-2" onclick="refresh()"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Retry</button>');
+    }
   }
 };
 

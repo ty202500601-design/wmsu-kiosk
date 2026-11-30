@@ -764,11 +764,17 @@ const cart = {
   clear() { cart.save({ items: [], notes: {} }) }
 };
 
+/* Cart badge: hide at 0, pop (scale 0.8 -> 1, 150ms) when an item is added */
 function updateCart(bump = false) {
   const n = cart.count(), b = $('#cartCount'), bar = $('#cartbar');
   if (b) {
     if (b.textContent !== String(n)) b.textContent = n;
-    if (bump && !prefersReducedMotion()) { b.classList.remove('bump'); void b.offsetWidth; b.classList.add('bump') }
+    b.hidden = n <= 0;
+    if (n > 0 && bump && !prefersReducedMotion()) {
+      b.classList.remove('bump');
+      void b.offsetWidth;
+      b.classList.add('bump');
+    }
   }
   const hideOn = ['cart', 'checkout', 'payment', 'confirmation', 'gcash-pay', 'receipt'];
   if (bar) {
@@ -1111,7 +1117,7 @@ function shell() {
             <a class="btn ${onCart ? 'btn-wmsu' : 'btn-outline-wmsu'} cart-pill-btn" href="cart.html" aria-label="View shopping cart">
               <i class="bi bi-basket2-fill" aria-hidden="true"></i>
               <span>Cart</span>
-              <span class="cart-count-badge" id="cartCount" aria-live="polite">0</span>
+              <span class="cart-count-badge" id="cartCount" aria-live="polite" hidden>0</span>
             </a>
           </div>
         </div>
@@ -1127,14 +1133,21 @@ function shell() {
   host.innerHTML = `<aside class="side no-print"><div class="side-header">${brand(role === 'admin' ? 'Admin Portal' : 'Vendor Portal')}</div><hr class="side-divider d-none d-lg-block"><nav class="side-nav" aria-label="Portal">${NAV[role].map(n => `<a class="${n[0] === page || (page.includes('food') && n[0] === 'menu') ? 'active' : ''}" href="${n[0]}.html"><i class="bi bi-${n[1]}" aria-hidden="true"></i> <span>${n[2]}</span></a>`).join('')}</nav></aside><div class="content"><div class="top2 no-print"><h5 class="mb-0 fw-bold">${title}</h5><div class="d-flex align-items-center gap-3"><span class="text-muted small d-none d-sm-inline"><i class="bi bi-person-circle text-wmsu me-1" aria-hidden="true"></i> ${esc(s.name)}</span><button class="btn btn-outline-wmsu btn-sm" data-act="logout"><i class="bi bi-box-arrow-right me-1" aria-hidden="true"></i> Logout</button></div></div><main id="view" class="p-4" aria-busy="true">${pageSkeleton(page)}</main></div>`
 }
 
+/* ---- Manual Scroll Restoration (prevents jump on refresh) ---- */
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+const SCROLL_KEY = 'wmsu_scroll_' + location.pathname + location.search;
+const saveScrollPos = () => {
+  try { sessionStorage.setItem(SCROLL_KEY, String(window.scrollY || 0)); } catch { }
+};
+window.addEventListener('pagehide', saveScrollPos);
+window.addEventListener('beforeunload', saveScrollPos);
+
 if (B.role) {
-  if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   shell();
 }
 
 async function boot(again) {
   if (!again) {
-    if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     shell();
     if (!$('#view')) return;
     if (STAFF && B.page !== 'login') { let u = null; try { u = await API.me() } catch { } if (!u || u.role !== B.role) { sessionStorage.removeItem('wmsu_session'); location = 'login.html'; return } }
@@ -1146,7 +1159,16 @@ async function boot(again) {
     await PAGES[B.role][B.page](v);
     v.setAttribute('aria-busy', 'false');
     hydrateSmoothImages(v);
-    requestAnimationFrame(() => document.documentElement.classList.add('smooth-scroll'));
+    if (!again && !location.hash) {
+      let savedY = 0;
+      try { savedY = parseInt(sessionStorage.getItem(SCROLL_KEY) || '0', 10) || 0; } catch { }
+      requestAnimationFrame(() => {
+        if (savedY > 0) window.scrollTo({ top: savedY, left: 0, behavior: 'instant' });
+        if (!prefersReducedMotion()) document.documentElement.classList.add('smooth-scroll');
+      });
+    } else if (!prefersReducedMotion()) {
+      requestAnimationFrame(() => document.documentElement.classList.add('smooth-scroll'));
+    }
     if (!again && location.hash === '#page-title') {
       $('#page-title')?.focus({ preventScroll: true });
     }
