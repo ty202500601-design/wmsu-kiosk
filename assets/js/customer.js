@@ -548,14 +548,14 @@ C.vendors = async v => {
     let initialStallPass = !isReval;
     const draw = () => {
       $('#catTiles').innerHTML = [
-        { id: 0, name: 'All Stalls', icon: '🍽️', count: `${vs.length} stalls` },
+        { id: 0, name: 'All Stalls', imageUrl: catImageUrl('All Stalls'), icon: '🍽️', count: `${vs.length} stalls` },
         ...sharedCats.map(c => {
           const dishCnt = fs.filter(f => f.catId === c.id).length;
-          return { id: c.id, name: c.name, icon: c.icon, count: `${dishCnt} dish${dishCnt === 1 ? '' : 'es'}` };
+          return { id: c.id, name: c.name, imageUrl: c.imageUrl || catImageUrl(c.name), icon: c.icon, count: `${dishCnt} dish${dishCnt === 1 ? '' : 'es'}` };
         })
       ].map(c => `
         <button type="button" class="cat-tile" aria-pressed="${selCat === c.id}" data-act="homeCat" data-id="${c.id}">
-          <span class="cat-tile-ico" aria-hidden="true">${c.icon}</span>
+          <span class="cat-tile-ico" aria-hidden="true">${c.imageUrl ? `<img class="cat-tile-img" src="${esc(c.imageUrl)}" alt="" width="58" height="58" decoding="async">` : c.icon}</span>
           <span class="cat-tile-name">${esc(c.name)}</span>
           <span class="cat-tile-sub">${esc(c.count)}</span>
         </button>`).join('');
@@ -837,7 +837,11 @@ C.menu = async v => {
     let firstGridReveal = !isBackgroundUpdate;
 
     const draw = () => {
-      $('#pills').innerHTML = [{ id: 0, name: 'All', icon: '🍽️' }, ...mine].map(c => `<button type="button" class="pill ${c.id === cat ? 'active' : ''}" aria-pressed="${c.id === cat}" data-act="cat" data-id="${c.id}">${c.icon} ${esc(c.name)}</button>`).join('');
+      $('#pills').innerHTML = [{ id: 0, name: 'All', imageUrl: catImageUrl('All'), icon: '🍽️' }, ...mine].map(c => {
+        const img = c.imageUrl || catImageUrl(c.name);
+        const icoHtml = img ? `<img class="cat-pill-img" src="${esc(img)}" alt="" width="24" height="24" decoding="async">` : c.icon;
+        return `<button type="button" class="pill ${c.id === cat ? 'active' : ''}" aria-pressed="${c.id === cat}" data-act="cat" data-id="${c.id}">${icoHtml} ${esc(c.name)}</button>`;
+      }).join('');
       const l = all.filter(f => (!cat || f.catId === cat) && (!avail || f.available) && (!q || f.name.toLowerCase().includes(q) || (f.desc || '').toLowerCase().includes(q) || catName(f.catId).toLowerCase().includes(q)));
       const countTxt = q || cat || avail ? `${l.length} of ${all.length} item${all.length === 1 ? '' : 's'}` : `${all.length} item${all.length === 1 ? '' : 's'} on the menu`;
       if ($('#mcount').textContent !== countTxt) $('#mcount').textContent = countTxt;

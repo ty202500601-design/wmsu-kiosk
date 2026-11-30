@@ -58,12 +58,26 @@ const fmtTime12 = hm => {
 const catIcon = (name = '', raw = '') => {
   if (raw && raw !== '?' && !/^\?+$/.test(raw.trim())) return raw;
   const s = name.toLowerCase();
+  if (/noodle|pancit|ramen/.test(s)) return '🍜';
   if (/rice|silog|ulam|meal/.test(s)) return '🍚';
   if (/burger|sandwich|hatdog|bite/.test(s)) return '🍔';
   if (/snack|fries|merienda|chip/.test(s)) return '🍟';
   if (/drink|tea|soda|juice|coffee|beverage/.test(s)) return '🥤';
   if (/dessert|sweet|halo|flan|cake/.test(s)) return '🍨';
   return '🍽️';
+};
+
+const catImageUrl = (name = '', rawPath = '') => {
+  if (rawPath) return relUrl(rawPath);
+  const s = String(name || '').toLowerCase();
+  if (/^all\b/.test(s)) return relUrl('uploads/categories/all-stalls.webp');
+  if (/noodle|pancit|ramen|pasta/.test(s)) return relUrl('uploads/categories/noodles.webp');
+  if (/rice|silog|ulam|meal/.test(s)) return relUrl('uploads/categories/rice-meals.webp');
+  if (/burger|sandwich|hatdog|bite/.test(s)) return relUrl('uploads/categories/burgers-sandwiches.webp');
+  if (/snack|fries|merienda|chip/.test(s)) return relUrl('uploads/categories/snacks.webp');
+  if (/drink|tea|soda|juice|coffee|beverage/.test(s)) return relUrl('uploads/categories/drinks.webp');
+  if (/dessert|sweet|halo|flan|cake/.test(s)) return relUrl('uploads/categories/desserts.webp');
+  return relUrl('uploads/categories/all-stalls.webp');
 };
 
 const stallInitials = name => {
@@ -235,7 +249,7 @@ const STAFF = B.role === 'vendor' || B.role === 'admin';
 const ST_IN = { 'Pending Payment': 'pending', 'Confirmed': 'pending', 'Preparing': 'preparing', 'Ready for Pickup': 'ready', 'Completed': 'completed', 'Cancelled': 'rejected' };
 const when = t => String(t || '').replace(' ', 'T');
 const pick = m => Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined));
-const SWR_KEY = 'wmsu_kiosk_swr_v3';
+const SWR_KEY = 'wmsu_kiosk_swr_v4';
 
 function mapVendorRow(x) {
   const rawName = x.name || '';
@@ -266,7 +280,7 @@ function mapVendorRow(x) {
 }
 
 function mapCategoryRow(c) {
-  return { id: +c.id, vendorId: c.vendor_id == null ? null : +c.vendor_id, name: c.name, icon: catIcon(c.name, c.icon) };
+  return { id: +c.id, vendorId: c.vendor_id == null ? null : +c.vendor_id, name: c.name, icon: catIcon(c.name, c.icon), imageUrl: catImageUrl(c.name, c.image_path) };
 }
 
 function mapFoodRow(f, cs) {

@@ -20,7 +20,7 @@ foreach ($vendors as &$v) {
 }
 unset($v);
 
-$categories = q('SELECT id,vendor_id,name,icon FROM categories ORDER BY name')->fetchAll();
+$categories = q('SELECT * FROM categories ORDER BY name')->fetchAll();
 
 $foods = q("SELECT f.*, v.name AS vendor_name, v.is_open AS vendor_open,
   (SELECT COALESCE(SUM(oi.qty),0) FROM order_items oi JOIN orders o ON o.id=oi.order_id WHERE oi.food_id=f.id AND o.order_status<>'Cancelled') AS order_count

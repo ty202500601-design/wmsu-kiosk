@@ -633,17 +633,33 @@ body[data-role="customer"] .btn:not(.btn-sm) {
 }
 
 .cat-tile-ico {
-  width: 46px;
-  height: 46px;
-  border-radius: 14px;
-  background: var(--bg-cream);
+  width: 58px;
+  height: 58px;
+  border-radius: 0;
+  background: transparent;
   display: grid;
   place-items: center;
   font-size: 1.55rem;
 }
 
 .cat-tile[aria-pressed="true"] .cat-tile-ico {
-  background: #fff;
+  background: transparent;
+}
+
+.cat-tile-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 4px 8px rgba(31, 26, 28, 0.12));
+}
+
+.cat-pill-img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
 }
 
 .cat-tile-name {
