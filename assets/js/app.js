@@ -235,7 +235,7 @@ const STAFF = B.role === 'vendor' || B.role === 'admin';
 const ST_IN = { 'Pending Payment': 'pending', 'Confirmed': 'pending', 'Preparing': 'preparing', 'Ready for Pickup': 'ready', 'Completed': 'completed', 'Cancelled': 'rejected' };
 const when = t => String(t || '').replace(' ', 'T');
 const pick = m => Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined));
-const SWR_KEY = 'wmsu_kiosk_swr_v2';
+const SWR_KEY = 'wmsu_kiosk_swr_v3';
 
 function mapVendorRow(x) {
   const rawName = x.name || '';
@@ -411,6 +411,20 @@ const API = {
         const categories = (raw.categories || []).map(mapCategoryRow);
         const vendors = (raw.vendors || []).map(mapVendorRow);
         const foods = (raw.foods || []).map(f => mapFoodRow(f, categories));
+        const combos = (raw.combos || []).map(c => ({
+          id: 'db-combo-' + c.id,
+          dbId: +c.id,
+          vendorId: +c.vendor_id,
+          slug: c.slug || '',
+          title: c.name,
+          subtitle: c.description || '',
+          badge: c.badge || 'Best Value',
+          price: +c.price,
+          regularPrice: +c.regular_price,
+          photo: c.thumb_path || c.image_path || '',
+          itemSpecs: (c.items || []).map(ci => ({ foodId: +ci.food_id, qty: +ci.qty }))
+        }));
+        store.set('wmsu_combos_v1', combos);
         const s = raw.settings || {};
         const settings = {
           id: 1,
@@ -432,12 +446,13 @@ const API = {
         sstore.set('wmsu_menu_counts', counts);
 
         const sig = res.etag || JSON.stringify({
-          v: vendors.map(v => [v.id, v.name, v.desc, v.open, v.hasGcash, v.banner]),
+          v: vendors.map(v => [v.id, v.name, v.desc, v.open, v.hasGcash, v.banner, v.logo]),
           f: foods.map(f => [f.id, f.name, f.price, f.available, f.stockQty, f.imagePath, f.orderCount]),
+          c: combos.map(c => [c.dbId, c.price, c.regularPrice, c.photo]),
           s: [settings.open, settings.close, settings.gcash]
         });
 
-        const pack = { vendors, categories, foods, settings, counts, vendorCovers, etag: res.etag || '', sig, ts: Date.now() };
+        const pack = { vendors, categories, foods, combos, settings, counts, vendorCovers, etag: res.etag || '', sig, ts: Date.now() };
         _memKiosk = pack;
         sstore.set(SWR_KEY, pack);
         applyFooterHours(settings);
@@ -625,7 +640,52 @@ const cart = {
   get: () => store.get('cart2', { items: [], notes: {} }),
   save(c, bump = false) { store.set('cart2', c); updateCart(bump) },
   count: () => cart.get().items.reduce((s, i) => s + i.qty, 0),
-  total: () => cart.get().items.reduce((s, i) => s + i.qty * i.price, 0),
+  comboBreakdown(itemsList = null) {
+    const items = itemsList || cart.get().items;
+    const combos = (_memKiosk?.combos || store.get('wmsu_combos_v1', [])) || [];
+    if (!items.length || !combos.length) return { savings: 0, applied: [] };
+    const qtyMap = {}, priceMap = {}, vidSet = new Set();
+    items.forEach(i => { qtyMap[i.id] = (qtyMap[i.id] || 0) + i.qty; priceMap[i.id] = +i.price; vidSet.add(+i.vendorId); });
+    let totalSaveCents = 0;
+    const applied = [];
+    vidSet.forEach(vid => {
+      const cands = combos
+        .filter(c => c.vendorId === vid && Array.isArray(c.itemSpecs) && c.itemSpecs.length >= 2)
+        .map(c => {
+          let regCents = 0, ok = true;
+          for (const sp of c.itemSpecs) {
+            if (priceMap[sp.foodId] === undefined) { ok = false; break; }
+            regCents += Math.round(priceMap[sp.foodId] * 100) * sp.qty;
+          }
+          const savePerSet = ok ? (regCents - Math.round(c.price * 100)) : 0;
+          return { ...c, _savePerSet: savePerSet };
+        })
+        .filter(c => c._savePerSet > 0)
+        .sort((a, b) => (b._savePerSet - a._savePerSet) || (a.dbId - b.dbId));
+      const rem = { ...qtyMap };
+      cands.forEach(c => {
+        let sets = Infinity;
+        c.itemSpecs.forEach(sp => { sets = Math.min(sets, Math.floor((rem[sp.foodId] || 0) / sp.qty)); });
+        if (sets < 1 || !Number.isFinite(sets)) return;
+        c.itemSpecs.forEach(sp => { rem[sp.foodId] -= sets * sp.qty; });
+        const save = sets * c._savePerSet;
+        totalSaveCents += save;
+        applied.push({ vendorId: vid, title: c.title, sets, savings: save / 100 });
+      });
+    });
+    return { savings: totalSaveCents / 100, applied };
+  },
+  stallSubtotal(items) {
+    const raw = (items || []).reduce((s, i) => s + i.qty * i.price, 0);
+    const { savings } = cart.comboBreakdown(items || []);
+    return Math.max(0, raw - savings);
+  },
+  total: () => {
+    const items = cart.get().items;
+    const raw = items.reduce((s, i) => s + i.qty * i.price, 0);
+    const { savings } = cart.comboBreakdown(items);
+    return Math.max(0, raw - savings);
+  },
   qtyOf: id => cart.get().items.find(x => x.id === +id)?.qty || 0,
   syncMedia(foods) {
     const c = cart.get();

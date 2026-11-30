@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/combo_service.php';
+
 /**
  * Single server-side source of truth for voucher validation and centavo-exact
  * multi-stall proportional discount splitting.
@@ -74,14 +76,17 @@ final class VoucherService {
     }
 
     $stalls = [];
+    $stallQty = [];
+    $stallUnitCents = [];
     $cartSubCents = 0;
     foreach ($rows as $r) {
       if (!(int)$r['is_available'] || !(int)$r['is_open'] || $r['vendor_status'] !== 'active') {
         continue;
       }
       $vid = (int)$r['vendor_id'];
+      $fid = (int)$r['id'];
       $unitCents = (int)round(((float)$r['price']) * 100);
-      $lineCents = $unitCents * $qty[(int)$r['id']];
+      $lineCents = $unitCents * $qty[$fid];
       if (!isset($stalls[$vid])) {
         $stalls[$vid] = [
           'vendor_id' => $vid,
@@ -90,8 +95,20 @@ final class VoucherService {
         ];
       }
       $stalls[$vid]['subtotal_cents'] += $lineCents;
+      $stallQty[$vid][$fid] = $qty[$fid];
+      $stallUnitCents[$vid][$fid] = $unitCents;
       $cartSubCents += $lineCents;
     }
+
+    foreach ($stalls as $vid => &$st) {
+      $cb = ComboService::calculateStallSavingsCents((int)$vid, $stallQty[$vid] ?? [], $stallUnitCents[$vid] ?? []);
+      if ($cb['savings_cents'] > 0) {
+        $deduct = min($st['subtotal_cents'], $cb['savings_cents']);
+        $st['subtotal_cents'] -= $deduct;
+        $cartSubCents -= $deduct;
+      }
+    }
+    unset($st);
 
     if ($cartSubCents <= 0 || !$stalls) {
       return ['ok' => false, 'error' => 'No available items from open stalls in your cart.'];

@@ -1,6 +1,7 @@
 <?php
 /* Combined public kiosk bootstrap endpoint: returns active vendors, categories, foods, and canteen settings in ONE ETag-cached roundtrip */
 require __DIR__ . '/../includes/bootstrap.php';
+require_once __DIR__ . '/../includes/combo_service.php';
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') fail('Method not allowed.', 405);
 
 $vendors = q("SELECT * FROM vendors WHERE status='active' ORDER BY is_open DESC, name ASC")->fetchAll();
@@ -29,10 +30,12 @@ $foods = q("SELECT f.*, v.name AS vendor_name, v.is_open AS vendor_open,
   ORDER BY f.is_available DESC, f.name ASC")->fetchAll();
 
 $settings = settings_all();
+$combos = ComboService::listActive();
 
 respond_cached([
   'vendors' => $vendors,
   'categories' => $categories,
   'foods' => $foods,
+  'combos' => $combos,
   'settings' => $settings,
 ], 10, 60);

@@ -1,6 +1,7 @@
 <?php /* GET (role-scoped list) | GET ?order_no=&code= (public tracking) | POST (per-stall Cash / GCash QR / Voucher-Free order) | PATCH ?id (vendor status workflow) */
 require __DIR__ . '/../includes/bootstrap.php';
 require __DIR__ . '/../includes/voucher_service.php';
+require_once __DIR__ . '/../includes/combo_service.php';
 const FLOW = ['Pending Payment' => ['Confirmed', 'Cancelled'], 'Confirmed' => ['Preparing', 'Cancelled'], 'Preparing' => ['Ready for Pickup'], 'Ready for Pickup' => ['Completed'], 'Completed' => [], 'Cancelled' => []];
 $m = $_SERVER['REQUEST_METHOD'];
 
@@ -143,7 +144,15 @@ if ($m === 'POST') {
     foreach ($by_vendor as $vid => $grp) {
       $vRow = $grp['vendor'];
       $vName = $vRow['vendor_name'];
-      $subCents = array_sum(array_column($grp['items'], 'line'));
+      $rawSubCents = array_sum(array_column($grp['items'], 'line'));
+      $vQtyMap = [];
+      $vUnitMap = [];
+      foreach ($grp['items'] as $gi) {
+        $vQtyMap[(int)$gi['id']] = (int)$gi['qty'];
+        $vUnitMap[(int)$gi['id']] = (int)round(((float)$gi['price']) * 100);
+      }
+      $comboCalc = ComboService::calculateStallSavingsCents((int)$vid, $vQtyMap, $vUnitMap);
+      $subCents = max(0, $rawSubCents - (int)$comboCalc['savings_cents']);
       $discCents = $vCalc ? (int)($vCalc['per_stall_map'][$vid]['discount_cents'] ?? 0) : 0;
       $payCents = max(0, $subCents - $discCents);
 

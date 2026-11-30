@@ -1,0 +1,12 @@
+UPDATE foods SET image_path='uploads/menu/4/9-halo-halo.webp', thumb_path='uploads/menu/4/9-halo-halo-thumb.webp' WHERE id=9 AND vendor_id=4;
+UPDATE foods SET image_path='uploads/menu/4/10-banana-cue.webp', thumb_path='uploads/menu/4/10-banana-cue-thumb.webp' WHERE id=10 AND vendor_id=4;
+UPDATE foods SET image_path='uploads/menu/4/11-leche-flan.webp', thumb_path='uploads/menu/4/11-leche-flan-thumb.webp' WHERE id=11 AND vendor_id=4;
+UPDATE foods SET image_path='uploads/menu/4/19-turon.webp', thumb_path='uploads/menu/4/19-turon-thumb.webp' WHERE id=19 AND vendor_id=4;
+UPDATE foods SET image_path='uploads/menu/4/20-camote-cue.webp', thumb_path='uploads/menu/4/20-camote-cue-thumb.webp' WHERE id=20 AND vendor_id=4;
+UPDATE foods SET image_path='uploads/menu/4/21-bibingka.webp', thumb_path='uploads/menu/4/21-bibingka-thumb.webp' WHERE id=21 AND vendor_id=4;
+UPDATE foods SET image_path='uploads/menu/4/22-halo-halo-special.webp', thumb_path='uploads/menu/4/22-halo-halo-special-thumb.webp' WHERE id=22 AND vendor_id=4;
+UPDATE foods SET image_path='uploads/menu/4/23-mais-con-yelo.webp', thumb_path='uploads/menu/4/23-mais-con-yelo-thumb.webp' WHERE id=23 AND vendor_id=4;
+UPDATE foods SET image_path='uploads/menu/4/24-buko-pandan.webp', thumb_path='uploads/menu/4/24-buko-pandan-thumb.webp' WHERE id=24 AND vendor_id=4;
+UPDATE foods SET image_path='uploads/menu/4/25-ube-halaya-cup.webp', thumb_path='uploads/menu/4/25-ube-halaya-cup-thumb.webp' WHERE id=25 AND vendor_id=4;
+UPDATE foods SET image_path='uploads/menu/4/26-maja-blanca.webp', thumb_path='uploads/menu/4/26-maja-blanca-thumb.webp' WHERE id=26 AND vendor_id=4;
+UPDATE foods SET image_path='uploads/menu/4/27-sagot-gulaman.webp', thumb_path='uploads/menu/4/27-sagot-gulaman-thumb.webp' WHERE id=27 AND vendor_id=4;

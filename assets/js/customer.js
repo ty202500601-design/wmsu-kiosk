@@ -340,13 +340,28 @@ C.vendors = async v => {
       await predecodeUrls(aboveUrls, 600);
     }
 
-    const liveCombos = (KC.combos || []).map(cb => {
+    const dbCombos = (pack.combos || []).map(cb => {
+      const matched = [];
+      for (const sp of (cb.itemSpecs || [])) {
+        const f = candidates.find(x => x.id === sp.foodId);
+        if (!f) return null;
+        matched.push(f);
+      }
+      if (matched.length < 2) return null;
+      const regularTotal = matched.reduce((s, f, idx) => s + f.price * (cb.itemSpecs[idx]?.qty || 1), 0);
+      const stalls = [...new Set(matched.map(f => f.vendorName))];
+      return { ...cb, items: matched, total: cb.price, regularTotal, stallLabel: stalls.join(' + ') };
+    }).filter(Boolean);
+
+    const cfgCombos = (KC.combos || []).map(cb => {
       const matched = cb.matchNames.map(n => candidates.find(f => f.name.toLowerCase().includes(n))).filter(Boolean);
       if (matched.length < 2) return null;
       const total = matched.reduce((s, f) => s + f.price, 0);
       const stalls = [...new Set(matched.map(f => f.vendorName))];
-      return { ...cb, items: matched, total, stallLabel: stalls.join(' + ') };
+      return { ...cb, items: matched, total, regularTotal: total, stallLabel: stalls.join(' + ') };
     }).filter(Boolean);
+
+    const liveCombos = [...dbCombos, ...cfgCombos];
 
     const trending = [...fs]
       .filter(f => f.price <= 500)
@@ -447,7 +462,10 @@ C.vendors = async v => {
                       <h3 class="h6 fw-bold mb-1">${esc(cb.title)}</h3>
                       <p class="text-muted small mb-2">${esc(cb.items.map(i => i.name).join(' + '))}</p>
                       <div class="d-flex justify-content-between align-items-center mt-auto pt-2 border-top">
-                        <span class="price-ink">${peso(cb.total)}</span>
+                        <div>
+                          <span class="price-ink">${peso(cb.total)}</span>
+                          ${cb.regularTotal > cb.total ? `<del class="text-muted small ms-1">${peso(cb.regularTotal)}</del>` : ''}
+                        </div>
                         <button type="button" class="btn btn-outline-wmsu btn-sm" data-act="addCombo" data-cid="${esc(cb.id)}" aria-label="Add ${esc(cb.title)} combo to cart"><i class="bi bi-plus-lg" aria-hidden="true"></i> Add Combo</button>
                       </div>
                     </div>
@@ -563,7 +581,7 @@ C.vendors = async v => {
         ? `Showing ${filteredStalls.length} of ${vs.length} stalls`
         : `${vs.length} campus stalls (${openCount} open now)`;
 
-      const nextSig = `${q}|${onlyOpen}|${onlyGcash}|${selCat}|` + filteredStalls.map(s => `${s.id}:${s.open}:${s.hasGcash}`).join(',');
+      const nextSig = `${q}|${onlyOpen}|${onlyGcash}|${selCat}|` + filteredStalls.map(s => `${s.id}:${s.open}:${s.hasGcash}:${s.logo || ''}`).join(',');
       if (nextSig !== prevGridSig) {
         prevGridSig = nextSig;
         $('#vgrid').innerHTML = filteredStalls.length ? filteredStalls.map((x, idx) => {
@@ -708,14 +726,17 @@ C.menu = async v => {
     return `
       <div class="storefront-banner" id="menuHero"${styleAttr}>
         ${heroCover.url ? `<img class="storefront-banner-img smooth-img" id="menuHeroImg" data-smooth-img src="${esc(heroCover.url)}" alt="${esc(ven.name)} banner" width="960" height="720" fetchpriority="high" data-neutral-fallback="cover">` : ''}
-        <div class="storefront-banner-body">
-          <div class="d-flex flex-wrap align-items-center gap-2 mb-2" id="menuHeroBadges">
-            ${badge(ven.open ? 'Open now' : 'Closed')}
-            ${gcashBadgeHtml(ven.hasGcash)}
+        <div class="storefront-banner-body d-flex align-items-center gap-3 flex-wrap">
+          <div id="menuHeroLogoWrap"${ven.logo ? '' : ' hidden'}>${ven.logo ? `<img src="${esc(ven.logo)}" alt="${esc(ven.name)} logo" width="68" height="68" style="width:68px;height:68px;border-radius:16px;border:2.5px solid rgba(255,255,255,.92);box-shadow:0 6px 18px rgba(0,0,0,.28);object-fit:cover;flex-shrink:0">` : ''}</div>
+          <div class="flex-grow-1" style="min-width:220px">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2" id="menuHeroBadges">
+              ${badge(ven.open ? 'Open now' : 'Closed')}
+              ${gcashBadgeHtml(ven.hasGcash)}
+            </div>
+            <h1 id="page-title" tabindex="-1" class="page-title mb-1">${esc(ven.name)}</h1>
+            <p class="mb-1" id="menuHeroDesc">${esc(ven.desc)}</p>
+            <p class="small mb-0 fw-semibold opacity-90" id="menuHeroPay"><i class="bi bi-${ven.hasGcash ? 'qr-code-scan' : 'cash-coin'} me-1" aria-hidden="true"></i>${esc(payLine)}</p>
           </div>
-          <h1 id="page-title" tabindex="-1" class="page-title mb-1">${esc(ven.name)}</h1>
-          <p class="mb-1" id="menuHeroDesc">${esc(ven.desc)}</p>
-          <p class="small mb-0 fw-semibold opacity-90" id="menuHeroPay"><i class="bi bi-${ven.hasGcash ? 'qr-code-scan' : 'cash-coin'} me-1" aria-hidden="true"></i>${esc(payLine)}</p>
         </div>
       </div>`;
   };
@@ -786,9 +807,18 @@ C.menu = async v => {
         </div>`;
       hydrateSmoothImages($('#menuHero'));
     } else {
-      const titleEl = $('#page-title'), descEl = $('#menuHeroDesc'), badgesEl = $('#menuHeroBadges'), payEl = $('#menuHeroPay'), heroEl = $('#menuHero');
+      const titleEl = $('#page-title'), descEl = $('#menuHeroDesc'), badgesEl = $('#menuHeroBadges'), payEl = $('#menuHeroPay'), heroEl = $('#menuHero'), logoWrap = $('#menuHeroLogoWrap');
       if (titleEl && titleEl.textContent !== ven.name) titleEl.textContent = ven.name;
       if (descEl && descEl.textContent !== ven.desc) descEl.textContent = ven.desc;
+      if (logoWrap) {
+        logoWrap.hidden = !ven.logo;
+        const curLogo = logoWrap.querySelector('img');
+        if (ven.logo && (!curLogo || curLogo.getAttribute('src') !== ven.logo)) {
+          logoWrap.innerHTML = `<img src="${esc(ven.logo)}" alt="${esc(ven.name)} logo" width="68" height="68" style="width:68px;height:68px;border-radius:16px;border:2.5px solid rgba(255,255,255,.92);box-shadow:0 6px 18px rgba(0,0,0,.28);object-fit:cover;flex-shrink:0">`;
+        } else if (!ven.logo) {
+          logoWrap.innerHTML = '';
+        }
+      }
       const newBadges = `${badge(ven.open ? 'Open now' : 'Closed')}${gcashBadgeHtml(ven.hasGcash)}`;
       if (badgesEl && badgesEl.innerHTML.trim() !== newBadges.trim()) badgesEl.innerHTML = newBadges;
       const payLine = ven.hasGcash ? 'Pay with GCash or cash at the counter.' : 'This stall accepts cash at the counter only.';
@@ -952,8 +982,9 @@ C.cart = async v => {
   });
   const stallEntries = Object.entries(groups).map(([vid, items]) => {
     const ven = vs.find(x => x.id === +vid) || { id: +vid, name: 'Campus Stall', open: true, hasGcash: false };
-    const sub = items.reduce((s, i) => s + i.price * i.qty, 0);
-    return { ven, items, sub };
+    const cb = cart.comboBreakdown(items);
+    const sub = cart.stallSubtotal(items);
+    return { ven, items, sub, cb };
   });
   const anyClosed = stallEntries.some(g => !g.ven.open);
 
@@ -961,7 +992,7 @@ C.cart = async v => {
     ${anyClosed ? `<div class="alert alert-warning d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4" role="alert"><div><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i> <b>One or more stalls in your cart are currently closed.</b> Remove items from closed stalls to continue to checkout.</div></div>` : ''}
     <div class="row g-4">
       <div class="col-lg-8">
-        ${stallEntries.map(({ ven, items, sub }) => `
+        ${stallEntries.map(({ ven, items, sub, cb }) => `
           <section class="cart-stall-card" data-stall-card="${ven.id}" aria-label="${esc(ven.name)} items">
             <div class="cart-stall-head">
               <div class="d-flex align-items-center flex-wrap gap-2">
@@ -989,7 +1020,10 @@ C.cart = async v => {
                 </div>`).join('')}
             </div>
             <div class="cart-stall-foot">
-              <span class="small text-muted fw-semibold" data-stall-cnt="${ven.id}">Stall Subtotal (${items.reduce((s, x) => s + x.qty, 0)} item${items.reduce((s, x) => s + x.qty, 0) === 1 ? '' : 's'})</span>
+              <div>
+                <span class="small text-muted fw-semibold" data-stall-cnt="${ven.id}">Stall Subtotal (${items.reduce((s, x) => s + x.qty, 0)} item${items.reduce((s, x) => s + x.qty, 0) === 1 ? '' : 's'})</span>
+                <div class="small text-discount" data-stall-cb="${ven.id}">${cb.savings > 0 ? `<i class="bi bi-stars me-1" aria-hidden="true"></i>Combo (${esc(cb.applied.map(a => a.sets > 1 ? `${a.sets}× ${a.title}` : a.title).join(', '))}): -${peso(cb.savings)}` : ''}</div>
+              </div>
               <strong class="price-ink" data-stall-sub="${ven.id}">${peso(sub)}</strong>
             </div>
           </section>`).join('')}
@@ -1041,11 +1075,15 @@ acts.cq = async d => {
   if (lEl) lEl.textContent = peso(it.qty * it.price);
   const stallItems = updated.items.filter(x => x.vendorId === it.vendorId);
   const stallCnt = stallItems.reduce((s, x) => s + x.qty, 0);
-  const stallSub = stallItems.reduce((s, x) => s + x.qty * x.price, 0);
-  const cEl = $(`[data-stall-cnt="${it.vendorId}"]`), sEl = $(`[data-stall-sub="${it.vendorId}"]`), sumEl = $(`[data-sum-stall="${it.vendorId}"]`);
+  const stallCb = cart.comboBreakdown(stallItems);
+  const stallSub = cart.stallSubtotal(stallItems);
+  const cEl = $(`[data-stall-cnt="${it.vendorId}"]`), sEl = $(`[data-stall-sub="${it.vendorId}"]`), sumEl = $(`[data-sum-stall="${it.vendorId}"]`), cbEl = $(`[data-stall-cb="${it.vendorId}"]`);
   if (cEl) cEl.textContent = `Stall Subtotal (${stallCnt} item${stallCnt === 1 ? '' : 's'})`;
+  if (cbEl) cbEl.innerHTML = stallCb.savings > 0 ? `<i class="bi bi-stars me-1" aria-hidden="true"></i>Combo (${esc(stallCb.applied.map(a => a.sets > 1 ? `${a.sets}× ${a.title}` : a.title).join(', '))}): -${peso(stallCb.savings)}` : '';
   if (sEl) sEl.textContent = peso(stallSub);
   if (sumEl) sumEl.textContent = peso(stallSub);
+  const vSubEl = $('#cartSumSubtotal');
+  if (vSubEl) vSubEl.textContent = peso(cart.total());
   if (_cartVchCtrl) await _cartVchCtrl.revalidate();
   else {
     const gEl = $('#cartGrandTotal');
@@ -1104,6 +1142,7 @@ C.checkout = async v => {
             const ven = vs.find(x => x.id === i.vendorId);
             return `<div class="d-flex align-items-center gap-2 mb-3">${dishThumbHtml(i)}<div class="flex-grow-1"><div class="fw-semibold">${i.qty}× ${esc(i.name)}</div>${ven ? `<small class="text-muted"><i class="bi bi-shop" aria-hidden="true"></i> ${esc(ven.name)}</small>` : ''}</div><b>${peso(i.qty * i.price)}</b></div>`;
           }).join('')}
+          ${(() => { const cb = cart.comboBreakdown(c.items); return cb.savings > 0 ? `<div class="d-flex justify-content-between small text-discount mb-2"><span><i class="bi bi-stars me-1" aria-hidden="true"></i>Combo (${esc(cb.applied.map(a => a.sets > 1 ? `${a.sets}× ${a.title}` : a.title).join(', '))})</span><span>-${peso(cb.savings)}</span></div>` : ''; })()}
           <hr class="my-3">
           ${voucherWidgetMarkup('chk')}
           <hr class="my-3">
@@ -1170,8 +1209,8 @@ C.payment = async v => {
   cSync.items.forEach(i => {
     if (!byV[i.vendorId]) byV[i.vendorId] = { items: [], sub: 0 };
     byV[i.vendorId].items.push(i);
-    byV[i.vendorId].sub += i.price * i.qty;
   });
+  Object.values(byV).forEach(g => { g.sub = cart.stallSubtotal(g.items); });
 
   const buildStalls = () => Object.entries(byV).map(([vid, g]) => {
     const ven = vs.find(x => x.id === +vid) || { id: +vid, name: 'Campus Stall', hasGcash: false };
