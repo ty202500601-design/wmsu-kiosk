@@ -154,7 +154,7 @@ function dishTileHtml(f, opts = {}) {
   const loadAttrs = opts.priority
     ? 'fetchpriority="high"'
     : (opts.aboveFold ? '' : 'loading="lazy" decoding="async"');
-  return `<span class="lqip-frame"${lqipStyleAttr(f.avgColor, f.lqip)}><img class="smooth-img" data-smooth-img src="${esc(chosen)}"${srcset} alt="${esc(opts.alt ?? f.name ?? 'Dish photo')}" width="${w}" height="${h}" ${loadAttrs} data-neutral-fallback="tile"></span>`;
+  return `<span class="lqip-frame"${lqipStyleAttr(f.avgColor, f.lqip)}><img class="smooth-img" data-smooth-img src="${esc(chosen)}"${srcset} alt="${esc(opts.alt || f.name || 'Food item')}" width="${w}" height="${h}" ${loadAttrs} data-neutral-fallback="tile"></span>`;
 }
 
 function dishThumbHtml(it) {
@@ -162,7 +162,7 @@ function dishThumbHtml(it) {
   if (!thumb) {
     return `<div class="dish-fallback-sm" aria-hidden="true"><i class="bi bi-image"></i></div>`;
   }
-  return `<img class="item-thumb smooth-img" data-smooth-img src="${esc(thumb)}" alt="${esc(it.name || '')}" width="56" height="42" loading="lazy" decoding="async" data-neutral-fallback="sm">`;
+  return `<img class="item-thumb smooth-img" data-smooth-img src="${esc(thumb)}" alt="${esc(it.name || 'Food item')}" width="56" height="42" loading="lazy" decoding="async" data-neutral-fallback="sm">`;
 }
 
 function comboMediaHtml(cb) {
@@ -887,11 +887,38 @@ const SB = {
   Failed: 'danger', Rejected: 'danger', Refunded: 'neutral', 'Open now': 'success', Closed: 'neutral', unavailable: 'danger',
   'Pending Payment': 'pending', Confirmed: 'preparing', 'Ready for Pickup': 'ready', Completed: 'success', Cancelled: 'danger'
 };
+const SB_ICON = {
+  pending: 'hourglass-split', Pending: 'hourglass-split', 'Pending Payment': 'hourglass-split',
+  submitted: 'clock-history', 'Pending Verification': 'clock-history',
+  preparing: 'fire', Preparing: 'fire', Confirmed: 'check2-circle',
+  ready: 'bag-check-fill', 'Ready for Pickup': 'bag-check-fill',
+  completed: 'check-circle-fill', Completed: 'check-circle-fill',
+  Paid: 'check-circle-fill', active: 'check-circle-fill', approved: 'check-circle-fill', 'Open now': 'check-circle-fill',
+  Unpaid: 'cash-coin', Refunded: 'arrow-counterclockwise',
+  Closed: 'dash-circle', inactive: 'dash-circle',
+  rejected: 'x-circle-fill', Rejected: 'x-circle-fill', Cancelled: 'x-circle-fill',
+  Failed: 'exclamation-circle-fill', expired: 'clock-history', banned: 'slash-circle', suspended: 'pause-circle', unavailable: 'slash-circle'
+};
 const SLBL = {
+  pending: () => 'Pending',
+  preparing: () => 'Preparing',
+  ready: () => 'Ready for Pickup',
+  completed: () => 'Completed',
+  rejected: () => 'Cancelled',
+  active: () => 'Active',
+  inactive: () => 'Inactive',
+  expired: () => 'Expired',
+  banned: () => 'Banned',
+  suspended: () => 'Suspended',
+  approved: () => 'Approved',
   submitted: () => B.role === 'customer' ? 'Waiting for stall to confirm' : 'Submitted (Verify QR)',
   Rejected: () => 'Payment Rejected'
 };
-const badge = s => `<span class="badge-status badge-${SB[s] || 'neutral'}">${esc(SLBL[s] ? SLBL[s]() : s)}</span>`;
+const badge = s => {
+  const ico = SB_ICON[s] || 'info-circle';
+  const lbl = SLBL[s] ? SLBL[s]() : s;
+  return `<span class="badge-status badge-${SB[s] || 'neutral'}"><i class="bi bi-${ico}" aria-hidden="true"></i><span>${esc(lbl)}</span></span>`;
+};
 
 function openImageLightbox(src, alt, caption = '') {
   if (!src) return;
@@ -1098,8 +1125,14 @@ function shell() {
   const th = $('#toasts'); if (th) { th.setAttribute('role', 'status'); th.setAttribute('aria-live', 'polite') }
   if (page === 'login') { host.innerHTML = '<main id="view" class="container"></main>'; return }
   if (role === 'customer') {
-    const p = B.page, isV = ['vendors', 'menu', 'food-details'].includes(p);
-    const isCur = n => (n === 'vendors.html' && isV) || n === p + '.html';
+    const p = B.page;
+    const activeHref = ['vendors', 'menu', 'food-details'].includes(p)
+      ? 'vendors.html'
+      : p === 'tracking'
+        ? 'tracking.html'
+        : p === 'history'
+          ? 'history.html'
+          : '';
     const onCart = ['cart', 'checkout', 'payment'].includes(p);
     const cachedS = getCachedKiosk()?.settings;
     const initHours = cachedS ? `${fmtTime12(cachedS.open)} – ${fmtTime12(cachedS.close)}` : '7:00 AM – 6:00 PM';
@@ -1110,7 +1143,7 @@ function shell() {
           ${brand('Campus Canteen', 'vendors.html')}
           <nav aria-label="Primary" class="ms-md-auto">
             <ul class="topbar-nav" role="list">
-              ${NAV.customer.map(n => `<li><a href="${n[0]}" ${isCur(n[0]) ? 'aria-current="page" class="active"' : ''}><i class="bi bi-${n[1]}" aria-hidden="true"></i><span>${n[2]}</span></a></li>`).join('')}
+              ${NAV.customer.map(n => `<li><a href="${n[0]}" ${n[0] === activeHref ? 'aria-current="page"' : ''}><i class="bi bi-${n[1]}" aria-hidden="true"></i><span>${n[2]}</span></a></li>`).join('')}
             </ul>
           </nav>
           <div class="d-flex align-items-center gap-2">

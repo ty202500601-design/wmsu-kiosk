@@ -50,13 +50,14 @@ function getStallOrderCode(vid, stallName) {
 /* ===== Shared Customer Voucher UI & Re-validation Controller (Used on Cart, Checkout & Payment) ===== */
 function voucherWidgetMarkup(prefix = 'chk') {
   const saved = voucherStore.getCode();
-  const startOpen = !!saved;
+  const isCart = prefix === 'cart';
+  const startOpen = isCart || !!saved;
   return `
     <div class="voucher-box mb-3" id="${prefix}VoucherRoot">
-      <button type="button" class="voucher-mobile-toggle" id="${prefix}VoucherToggle" aria-expanded="${startOpen ? 'true' : 'false'}" aria-controls="${prefix}VoucherBody">
-        <span><i class="bi bi-ticket-perforated-fill me-1" aria-hidden="true"></i>Have a voucher code?</span>
+      ${isCart ? '' : `<button type="button" class="voucher-mobile-toggle" id="${prefix}VoucherToggle" aria-expanded="${startOpen ? 'true' : 'false'}" aria-controls="${prefix}VoucherBody">
+        <span><i class="bi bi-ticket-perforated-fill me-1" aria-hidden="true"></i>Have a voucher?</span>
         <i class="bi bi-chevron-down vch-chev" aria-hidden="true"></i>
-      </button>
+      </button>`}
       <div class="voucher-panel-body ${startOpen ? '' : 'is-mobile-collapsed'}" id="${prefix}VoucherBody">
         <label class="form-label mb-1 d-flex align-items-center gap-1" for="${prefix}VoucherInput">
           <i class="bi bi-ticket-perforated-fill text-wmsu" aria-hidden="true"></i>
@@ -146,11 +147,16 @@ function mountVoucherController({ prefix = 'chk', getCustomerName = () => '', on
     if (activeVoucher && activeVoucher.valid) {
       formRow.hidden = true;
       chipWrap.hidden = false;
-      chipWrap.innerHTML = `
-        <div class="voucher-applied-chip">
-          <span><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>${esc(activeVoucher.code)} applied: -${peso(activeVoucher.discount_total)}</span>
-          <button type="button" class="voucher-rm-btn" id="${prefix}VoucherRm" aria-label="Remove voucher ${esc(activeVoucher.code)}"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
-        </div>`;
+      const isCart = prefix === 'cart';
+      chipWrap.innerHTML = isCart
+        ? `<div class="voucher-applied-chip">
+            <span><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>Voucher ${esc(activeVoucher.code)}: -${peso(activeVoucher.discount_total)}</span>
+            <button type="button" class="btn btn-sm btn-outline-danger voucher-rm-text-btn" id="${prefix}VoucherRm" aria-label="Remove voucher ${esc(activeVoucher.code)}">Remove</button>
+          </div>`
+        : `<div class="voucher-applied-chip">
+            <span><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>Voucher ${esc(activeVoucher.code)}: -${peso(activeVoucher.discount_total)}</span>
+            <button type="button" class="btn btn-sm btn-link text-danger p-0 fw-semibold" id="${prefix}VoucherRm" aria-label="Remove voucher ${esc(activeVoucher.code)}">Remove</button>
+          </div>`;
       $(`#${prefix}VoucherRm`).onclick = () => {
         const old = activeVoucher.code;
         activeVoucher = null;
@@ -158,8 +164,12 @@ function mountVoucherController({ prefix = 'chk', getCustomerName = () => '', on
         inp.value = '';
         setMsg('');
         paintState();
-        toast(`Voucher ${old} removed`);
-        inp.focus();
+        toast('Voucher removed.', 'dark', () => {
+          voucherStore.setCode(old);
+          inp.value = old;
+          applyCode(old, { silentAuto: false });
+        });
+        if (isCart) inp.focus();
       };
       setMobileOpen(true);
       subEl.textContent = peso(activeVoucher.subtotal);
@@ -851,7 +861,7 @@ C.vendors = async v => {
 
         hsList.innerHTML = hsItems.map((it, idx) => `
           <a href="${esc(it.href)}" id="${esc(it.id)}" role="option" aria-selected="false" class="hero-search-opt" data-hs-idx="${idx}">
-            ${it.thumb ? `<img src="${esc(it.thumb)}" alt="" width="36" height="36" class="hero-search-thumb">` : `<span class="hero-search-thumb hero-search-thumb-empty" aria-hidden="true"><i class="bi bi-shop"></i></span>`}
+            ${it.thumb ? `<img src="${esc(it.thumb)}" alt="${esc(it.title)}" width="36" height="36" class="hero-search-thumb">` : `<span class="hero-search-thumb hero-search-thumb-empty" aria-hidden="true"><i class="bi bi-shop"></i></span>`}
             <span class="hero-search-opt-main">
               <span class="hero-search-opt-title">${esc(it.title)}</span>
               <span class="hero-search-opt-meta">${esc(it.meta)}</span>
@@ -1259,7 +1269,7 @@ C.cart = async v => {
                     <button type="button" data-act="cq" data-id="${i.id}" data-d="1" aria-label="Increase ${esc(i.name)} quantity">+</button>
                   </div>
                   <b style="min-width:92px" class="text-end price-ink" data-cart-line="${i.id}">${peso(i.price * i.qty)}</b>
-                  <button type="button" class="btn btn-light text-danger" aria-label="Remove ${esc(i.name)}" data-act="cr" data-id="${i.id}"><i class="bi bi-trash" aria-hidden="true"></i></button>
+                  <button type="button" class="btn btn-light text-danger cart-del-btn" aria-label="Delete ${esc(i.name)} from cart" data-act="cr" data-id="${i.id}"><i class="bi bi-trash" aria-hidden="true"></i></button>
                 </div>`).join('')}
             </div>
             <div class="cart-stall-foot">
@@ -1280,7 +1290,7 @@ C.cart = async v => {
           <hr class="my-3">
           ${voucherWidgetMarkup('cart')}
           <hr class="my-3">
-          <div class="d-flex justify-content-between align-items-center mb-4"><b class="fs-5">Grand Total</b><b class="price-ink fs-4" id="cartGrandTotal">${peso(cart.total())}</b></div>
+          <div class="d-flex justify-content-between align-items-center mb-4"><b class="fs-5">Total</b><b class="price-ink fs-4" id="cartGrandTotal">${peso(cart.total())}</b></div>
           ${anyClosed
             ? `<button type="button" class="btn btn-wmsu btn-lg w-100 mb-2" disabled>Remove Closed Stall Items First</button>`
             : `<a href="checkout.html" class="btn btn-wmsu btn-lg w-100 mb-2">Proceed to Checkout <i class="bi bi-arrow-right" aria-hidden="true"></i></a>`}
@@ -1349,99 +1359,29 @@ acts.rmStall = d => {
 };
 acts.cclear = async () => { if (await confirmBox('Remove everything from your cart?', 'Clear cart')) { voucherStore.clear(); cart.clear(); refresh() } };
 
-/* ===== 5. Checkout Page — Voucher Code Box in Order Summary above Total ===== */
+/* ===== 5. Unified Checkout & Payment Page ===== */
+const CONFIRM_WAIT_TEXT = 'a few minutes';
+
+C.payment = () => { location.replace('checkout.html'); };
+
 C.checkout = async v => {
   if (!cart.count()) return location = 'cart.html';
-  const [{ vendors: vs, foods: fs }, o] = await Promise.all([API.kioskData(), Promise.resolve(store.get('draft', { type: 'Dine-In', customer: '' }))]);
-  const c = cart.syncMedia(fs);
-  v.innerHTML = `<div class="content-fade-in">${head('Checkout', 'Tell us how you want to receive your order and apply any promo voucher.')}
-    <form id="cf" novalidate class="row g-4">
-      <div class="col-lg-7">
-        <fieldset class="mb-4">
-          <legend class="form-label mb-2">Dining preference</legend>
-          <div class="pay-method-grid">
-            ${[['Dine-In', 'cup-hot', 'Served on a tray for campus food court seating.'], ['Take-Out', 'bag', 'Packed in a bag ready for grab-and-go pickup.']].map(t => `
-              <label class="pay-choice">
-                <input type="radio" class="visually-hidden" name="type" value="${t[0]}" ${o.type === t[0] ? 'checked' : ''}>
-                <span class="pay-choice-ico" aria-hidden="true"><i class="bi bi-${t[1]}"></i></span>
-                <span>
-                  <strong class="d-block">${t[0]}</strong>
-                  <small class="text-muted">${t[2]}</small>
-                </span>
-                <i class="bi bi-check-circle-fill pay-choice-check" aria-hidden="true"></i>
-              </label>`).join('')}
-          </div>
-        </fieldset>
-        <div class="mb-3">
-          <label class="form-label" for="custName">Customer Name <span class="text-danger" aria-hidden="true">*</span></label>
-          <input id="custName" name="customer" class="form-control form-control-lg" placeholder="Enter your full name" value="${esc(sessionStorage.getItem('kiosk_cname') || '')}" autocomplete="name" minlength="2" maxlength="60" required>
-          <div class="invalid-feedback">Please enter your name (at least 2 characters).</div>
-        </div>
-      </div>
-      <div class="col-lg-5">
-        <div class="card p-4">
-          <h2 class="h5 fw-bold mb-3">Order Summary</h2>
-          ${c.items.map(i => {
-            const ven = vs.find(x => x.id === i.vendorId);
-            return `<div class="d-flex align-items-center gap-2 mb-3">${dishThumbHtml(i)}<div class="flex-grow-1"><div class="fw-semibold">${i.qty}× ${esc(i.name)}</div>${ven ? `<small class="text-muted"><i class="bi bi-shop" aria-hidden="true"></i> ${esc(ven.name)}</small>` : ''}</div><b>${peso(i.qty * i.price)}</b></div>`;
-          }).join('')}
-          ${(() => { const cb = cart.comboBreakdown(c.items); return cb.savings > 0 ? `<div class="d-flex justify-content-between small text-discount mb-2"><span><i class="bi bi-stars me-1" aria-hidden="true"></i>Combo (${esc(cb.applied.map(a => a.sets > 1 ? `${a.sets}× ${a.title}` : a.title).join(', '))})</span><span>-${peso(cb.savings)}</span></div>` : ''; })()}
-          <hr class="my-3">
-          ${voucherWidgetMarkup('chk')}
-          <hr class="my-3">
-          <div class="d-flex justify-content-between align-items-center fs-4 mb-4"><b>Total</b><b class="price-ink fs-4" id="chkGrandTotal">${peso(cart.total())}</b></div>
-          <button type="submit" class="btn btn-wmsu btn-lg w-100">Continue to Payment <i class="bi bi-arrow-right" aria-hidden="true"></i></button>
-        </div>
-      </div>
-    </form></div>`;
-  hydrateSmoothImages(v);
-
-  const custInp = $('#custName');
-  const vchCtrl = mountVoucherController({
-    prefix: 'chk',
-    getCustomerName: () => custInp.value.trim(),
-    onTotalsChange: ({ newTotal }) => {
-      const el = $('#chkGrandTotal');
-      if (el) el.textContent = peso(newTotal);
-    }
-  });
-  await vchCtrl.revalidate();
-
-  custInp.addEventListener('input', e => sessionStorage.setItem('kiosk_cname', e.target.value));
-  custInp.addEventListener('blur', () => {
-    if (voucherStore.getCode()) vchCtrl.revalidate();
-  });
-
-  onForm('#cf', async d => {
-    const cleanName = d.customer.trim();
-    sessionStorage.setItem('kiosk_cname', cleanName);
-    if (voucherStore.getCode()) {
-      const ok = await vchCtrl.revalidate();
-      if (!ok) return;
-    }
-    store.set('draft', { ...d, customer: cleanName });
-    location = 'payment.html';
-  });
-};
-
-/* ===== 6. Payment Page — Discounted Per-Stall Amounts + ₱0 Free Order Support ===== */
-C.payment = async v => {
-  if (!cart.count()) return location = 'cart.html';
-  const { settings: s, vendors: vs, foods: fs } = await API.kioskData();
+  const [{ settings: s, vendors: vs, foods: fs }, o] = await Promise.all([
+    API.kioskData(),
+    Promise.resolve(store.get('draft', { type: 'Dine-In', customer: '' }))
+  ]);
   const cSync = cart.syncMedia(fs);
   const gcashGlobalOn = !!s?.gcash;
-  const dr = store.get('draft', { type: 'Dine-In', customer: sessionStorage.getItem('kiosk_cname') || '' });
-  if (!dr.customer || dr.customer.trim().length < 2) return location = 'checkout.html';
+  const initName = (o.customer || sessionStorage.getItem('kiosk_cname') || '').trim();
+  const initType = o.type || 'Dine-In';
 
-  /* Re-validate stored voucher against current cart + customer name on load */
   let activeVoucher = null;
   const savedCode = voucherStore.getCode();
   if (savedCode) {
     try {
-      const res = await API.applyVoucher(savedCode, cSync.items, dr.customer);
-      if (res.valid) {
-        activeVoucher = res;
-      } else {
+      const res = await API.applyVoucher(savedCode, cSync.items, initName);
+      if (res.valid) activeVoucher = res;
+      else {
         voucherStore.clear();
         toast(`Voucher ${savedCode} removed: ${res.message}`, 'danger');
       }
@@ -1473,43 +1413,66 @@ C.payment = async v => {
     state[st.vid] = { method: st.isFree ? 'voucher' : 'cash', ref: '', touched: false };
   });
 
-  const rawGrandSubtotal = () => stalls.reduce((acc, st) => acc + st.sub, 0);
   const grandPayable = () => stalls.reduce((acc, st) => acc + st.tot, 0);
-  const grandDiscount = () => activeVoucher ? +activeVoucher.discount_total : 0;
 
-  v.innerHTML = `<div class="content-fade-in">
-    <div id="payHeaderWrap"></div>
+  v.innerHTML = `<div class="content-fade-in">${head('Checkout', 'Complete your details, dining preference, and payment per stall.')}
     <form id="pf" novalidate class="row g-4">
       <div class="col-lg-8">
+        <!-- (1) Your details -->
+        <section class="stall-pay-card mb-3" aria-labelledby="chkSecDetails">
+          <h2 class="h5 fw-bold mb-3" id="chkSecDetails">1. Your details</h2>
+          <label class="form-label" for="custName">Customer Name <span class="text-danger" aria-hidden="true">*</span></label>
+          <input id="custName" name="customer" class="form-control form-control-lg" placeholder="Enter your full name" value="${esc(initName)}" autocomplete="name" minlength="2" maxlength="60" required>
+          <div class="invalid-feedback">Please enter your name (at least 2 characters).</div>
+        </section>
+
+        <!-- (2) Dining preference -->
+        <section class="stall-pay-card mb-3" aria-labelledby="chkSecDining">
+          <h2 class="h5 fw-bold mb-3" id="chkSecDining">2. Dining preference</h2>
+          <div class="pay-method-grid">
+            ${[['Dine-In', 'cup-hot', 'Served on a tray for campus food court seating.'], ['Take-Out', 'bag', 'Packed in a bag ready for grab-and-go pickup.']].map(t => `
+              <label class="pay-choice">
+                <input type="radio" class="visually-hidden" name="type" value="${t[0]}" ${initType === t[0] ? 'checked' : ''}>
+                <span class="pay-choice-ico" aria-hidden="true"><i class="bi bi-${t[1]}"></i></span>
+                <span>
+                  <strong class="d-block">${t[0]}</strong>
+                  <small class="text-muted">${t[2]}</small>
+                </span>
+                <i class="bi bi-check-circle-fill pay-choice-check" aria-hidden="true"></i>
+              </label>`).join('')}
+          </div>
+        </section>
+
+        <!-- (3) Payment per stall -->
+        <h2 class="h5 fw-bold mb-3">3. Payment per stall</h2>
         <div id="stallPayList"></div>
       </div>
+
       <div class="col-lg-4">
-        <div class="card p-4" style="position:sticky;top:96px">
-          <h2 class="h5 fw-bold mb-3">Payment Summary</h2>
+        <div class="card p-4 checkout-summary-card" style="position:sticky;top:96px">
+          <h2 class="h5 fw-bold mb-3">Order Summary</h2>
           <div id="paySummaryRows" class="mb-3"></div>
           <hr class="my-3">
           ${voucherWidgetMarkup('pay')}
           <div class="d-flex justify-content-between align-items-center pt-2 mb-3 border-top">
-            <b class="fs-5">Total Payable</b>
+            <b class="fs-5">Total</b>
             <b class="price-ink fs-4" id="payGrandTotal">${peso(grandPayable())}</b>
           </div>
-          <div id="payGateHint" class="small text-muted mb-3" aria-live="polite"></div>
-          <div id="submitErrBox" class="mb-3" aria-live="assertive"></div>
-          <div class="d-grid gap-2">
-            <button type="submit" class="btn btn-wmsu btn-lg" id="placeOrderBtn">Place Order</button>
-            <a href="checkout.html" class="btn btn-light">Back to Checkout</a>
+          <div class="checkout-sticky-cta">
+            <div id="payGateHint" class="small text-muted mb-2" aria-live="polite"></div>
+            <div id="submitErrBox" class="mb-2" aria-live="assertive"></div>
+            <div class="d-grid gap-2">
+              <button type="submit" class="btn btn-wmsu btn-lg" id="placeOrderBtn">Place Order</button>
+              <a href="cart.html" class="btn btn-light">Back to Cart</a>
+            </div>
           </div>
         </div>
       </div>
     </form></div>`;
 
-  const renderHeader = () => {
-    const discBadge = activeVoucher ? ` · ${voucherPillHtml(activeVoucher.code, grandDiscount())}` : '';
-    $('#payHeaderWrap').innerHTML = head(
-      'Choose payment per stall',
-      `Amount Due: <b class="price-ink">${peso(grandPayable())}</b> · Customer: <b>${esc(dr.customer)}</b> (${esc(dr.type)})${discBadge}`
-    );
-  };
+  const custInp = $('#custName');
+  const getCustName = () => (custInp?.value || '').trim();
+  const getDiningType = () => document.querySelector('input[name="type"]:checked')?.value || 'Dine-In';
 
   const renderSummaryAndGate = () => {
     $('#paySummaryRows').innerHTML = stalls.map(st => {
@@ -1517,13 +1480,13 @@ C.payment = async v => {
       const methodLbl = m === 'voucher'
         ? '<i class="bi bi-ticket-perforated-fill text-success" aria-hidden="true"></i> Covered by Voucher'
         : m === 'gcash'
-          ? '<i class="bi bi-qr-code-scan text-success" aria-hidden="true"></i> GCash QR'
+          ? '<i class="bi bi-qr-code-scan text-success" aria-hidden="true"></i> GCash'
           : '<i class="bi bi-cash-coin" aria-hidden="true"></i> Cash at Counter';
       return `<div class="d-flex justify-content-between align-items-start small mb-2">
         <div>
           <div class="fw-semibold text-dark">${esc(st.ven.name)}</div>
           <span class="text-muted">${methodLbl}</span>
-          ${st.disc > 0 ? `<div class="text-discount" style="font-size:.76rem">Subtotal ${peso(st.sub)} · -${peso(st.disc)}</div>` : ''}
+          ${st.disc > 0 ? `<div class="text-discount">Subtotal ${peso(st.sub)} · -${peso(st.disc)}</div>` : ''}
         </div>
         <b class="price-ink">${peso(st.tot)}</b>
       </div>`;
@@ -1539,20 +1502,20 @@ C.payment = async v => {
     const btn = $('#placeOrderBtn');
     const hint = $('#payGateHint');
 
-    if (grandPayable() <= 0) {
-      btn.disabled = false;
-      hint.innerHTML = `<span class="text-success fw-semibold"><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i> Your order total is ₱0.00 — no payment required!</span>`;
-    } else if (missingRefs.length > 0) {
+    if (getCustName().length < 2) {
       btn.disabled = true;
-      hint.innerHTML = `<i class="bi bi-info-circle text-wmsu me-1" aria-hidden="true"></i> Enter the 13-digit GCash Reference No. for <b>${esc(missingRefs.map(x => x.ven.name).join(', '))}</b> to enable Place Order.`;
+      hint.innerHTML = `<i class="bi bi-info-circle me-1" aria-hidden="true"></i> Enter your name (at least 2 characters) to place your order.`;
+    } else if (missingRefs.length) {
+      btn.disabled = true;
+      hint.innerHTML = `<i class="bi bi-info-circle me-1" aria-hidden="true"></i> Enter the 13-digit GCash reference number for <b>${esc(missingRefs[0].ven.name)}</b>.`;
     } else if (hasDupInForm) {
       btn.disabled = true;
       hint.innerHTML = `<span class="text-danger"><i class="bi bi-exclamation-circle me-1" aria-hidden="true"></i> Each GCash stall payment must have a unique 13-digit Reference No.</span>`;
     } else {
       btn.disabled = false;
       hint.innerHTML = gcashStalls.length
-        ? `<span class="text-success fw-semibold"><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i> GCash reference ready — your order will be sent for stall verification.</span>`
-        : `<i class="bi bi-cash-coin me-1" aria-hidden="true"></i> Pay directly at the stall counter(s) when called.`;
+        ? `<span class="text-success fw-semibold"><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i> Ready to place order — GCash reference will be verified by the stall.</span>`
+        : `<i class="bi bi-cash-coin me-1" aria-hidden="true"></i> Ready — pay at the stall counter(s) when called.`;
     }
   };
 
@@ -1569,7 +1532,7 @@ C.payment = async v => {
           <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 pb-3 mb-3 border-bottom">
             <div>
               <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
-                <h2 class="h5 fw-bold mb-0" id="spHead_${st.vid}"><i class="bi bi-shop text-wmsu me-1" aria-hidden="true"></i>${esc(st.ven.name)}</h2>
+                <h3 class="h5 fw-bold mb-0" id="spHead_${st.vid}"><i class="bi bi-shop text-wmsu me-1" aria-hidden="true"></i>${esc(st.ven.name)}</h3>
                 ${gcashBadgeHtml(st.ven.hasGcash && gcashGlobalOn && !!st.ven.gcashQrPath)}
               </div>
               ${orderItemsThumbsHtml(st.items)}
@@ -1578,7 +1541,7 @@ C.payment = async v => {
               ${st.disc > 0 ? `
                 <div class="small text-muted">Subtotal: ${peso(st.sub)}</div>
                 <div class="small text-discount">Voucher ${esc(activeVoucher.code)}: -${peso(st.disc)}</div>
-              ` : `<div class="small text-muted">Stall Subtotal</div>`}
+              ` : `<div class="small text-muted">Subtotal</div>`}
               <div class="price-ink fs-4">${peso(st.tot)}</div>
             </div>
           </div>
@@ -1610,7 +1573,7 @@ C.payment = async v => {
                   <span class="pay-choice-ico" aria-hidden="true"><i class="bi bi-qr-code-scan"></i></span>
                   <span>
                     <strong class="d-block">GCash</strong>
-                    <small class="text-muted">${st.canGcash ? `Scan InstaPay QR & pay ${peso(st.tot)}.` : 'Unavailable for this stall.'}</small>
+                    <small class="text-muted">${st.canGcash ? `Scan QR &amp; pay ${peso(st.tot)}.` : 'Unavailable for this stall.'}</small>
                   </span>
                   <i class="bi bi-check-circle-fill pay-choice-check" aria-hidden="true"></i>
                 </label>
@@ -1627,48 +1590,36 @@ C.payment = async v => {
                 <div class="gcash-qr-layout">
                   <div class="qr-frame">
                     <button type="button" class="qr-frame-btn" data-act="lightbox" data-src="${esc(st.ven.gcashQrPath)}" data-alt="GCash QR code for ${esc(st.ven.name)}" data-cap="GCash QR — ${esc(st.ven.name)} (${peso(st.tot)})" aria-label="Enlarge GCash QR code for ${esc(st.ven.name)}">
-                      <img class="qr-frame-img" src="${esc(st.ven.gcashQrPath)}" alt="GCash QR code for ${esc(st.ven.name)}" width="256" height="256">
+                      <img class="qr-frame-img" src="${esc(st.ven.gcashQrPath)}" alt="GCash QR code for ${esc(st.ven.name)}" width="220" height="220">
                     </button>
-                    <div class="small text-muted mt-2"><i class="bi bi-zoom-in me-1" aria-hidden="true"></i>Tap QR to enlarge</div>
                     <div class="d-flex justify-content-center gap-2 mt-2">
-                      <button type="button" class="btn btn-sm btn-light" data-act="lightbox" data-src="${esc(st.ven.gcashQrPath)}" data-alt="GCash QR code for ${esc(st.ven.name)}" data-cap="GCash QR — ${esc(st.ven.name)}"><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i> Enlarge</button>
+                      <button type="button" class="btn btn-sm btn-light" data-act="lightbox" data-src="${esc(st.ven.gcashQrPath)}" data-alt="GCash QR code for ${esc(st.ven.name)}" data-cap="GCash QR — ${esc(st.ven.name)}" aria-label="Enlarge GCash QR code for ${esc(st.ven.name)}"><i class="bi bi-arrows-fullscreen" aria-hidden="true"></i> Enlarge</button>
                       <a class="btn btn-sm btn-outline-wmsu" href="${esc(st.ven.gcashQrPath)}" download="${esc(dlSlug)}-GCash-QR.png"><i class="bi bi-download" aria-hidden="true"></i> Download QR</a>
                     </div>
                   </div>
 
                   <div>
-                    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                       <div>
-                        <div class="small text-muted">GCash Account Name</div>
-                        <strong class="fs-5 text-dark">${esc(st.ven.gcashAccountName || 'Verified Stall')}</strong>
-                      </div>
-                      <div class="text-sm-end">
-                        <div class="small text-muted">Amount to Pay${st.disc > 0 ? ' (after voucher)' : ''}</div>
+                        <div class="small text-muted">Amount to Pay (${esc(st.ven.gcashAccountName || 'Verified Stall')})</div>
                         <div class="d-flex align-items-center gap-2">
-                          <strong class="price-ink fs-3">${peso(st.tot)}</strong>
-                          <button type="button" class="btn btn-sm btn-light" data-act="copy" data-v="${esc(amtNum)}" aria-label="Copy exact amount ${esc(amtNum)}"><i class="bi bi-clipboard" aria-hidden="true"></i> Copy amount</button>
+                          <strong class="price-ink fs-4">${peso(st.tot)}</strong>
+                          <button type="button" class="btn btn-sm btn-light" data-act="copy" data-v="${esc(amtNum)}" aria-label="Copy amount ${esc(amtNum)}"><i class="bi bi-clipboard" aria-hidden="true"></i> Copy amount</button>
                         </div>
                       </div>
                     </div>
 
-                    <div class="gcash-code-box mb-3">
+                    <div class="gcash-code-box mb-2">
                       <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <div>
                           <span class="small text-muted d-block">Order Code (put in GCash message)</span>
-                          <code class="fs-5 fw-bold text-wmsu">${esc(st.orderCode)}</code>
+                          <code class="fs-4 fw-bold text-wmsu">${esc(st.orderCode)}</code>
                         </div>
-                        <button type="button" class="btn btn-sm btn-light" data-act="copy" data-v="${esc(st.orderCode)}" aria-label="Copy order code ${esc(st.orderCode)}"><i class="bi bi-clipboard" aria-hidden="true"></i> Copy code</button>
+                        <button type="button" class="btn btn-sm btn-light" data-act="copy" data-v="${esc(st.orderCode)}" aria-label="Copy code ${esc(st.orderCode)}"><i class="bi bi-clipboard" aria-hidden="true"></i> Copy code</button>
                       </div>
                     </div>
 
-                    <div class="alert alert-light border small py-2 px-3 mb-2">
-                      <strong>How to pay:</strong> Open GCash &gt; Scan QR &gt; enter exactly <b>${peso(st.tot)}</b> &gt; put your order code (<b>${esc(st.orderCode)}</b>) in the message.
-                    </div>
-                    <div class="small text-muted mb-3">
-                      <i class="bi bi-exclamation-circle text-warning me-1" aria-hidden="true"></i> <strong>Notice:</strong> Transfer fees may apply (InstaPay QR).
-                    </div>
-
-                    <div>
+                    <div class="mb-2">
                       <div class="d-flex justify-content-between align-items-center">
                         <label class="form-label mb-1" for="ref_${st.vid}">Reference No. (13 digits) <span class="text-danger" aria-hidden="true">*</span></label>
                         <small class="text-muted" id="refCnt_${st.vid}">${stState.ref.length}/13 digits</small>
@@ -1690,6 +1641,16 @@ C.payment = async v => {
                         data-ref-vid="${st.vid}"
                         required>
                       <div id="refErr_${st.vid}" class="invalid-feedback">Enter all 13 digits from your GCash receipt (numbers only).</div>
+                    </div>
+
+                    <ol class="small text-muted ps-3 mb-1">
+                      <li>Open GCash and scan the QR.</li>
+                      <li>Enter exactly <b>${peso(st.tot)}</b>.</li>
+                      <li>Put the order code <b>${esc(st.orderCode)}</b> in the message.</li>
+                      <li>Enter the 13-digit reference number above.</li>
+                    </ol>
+                    <div class="small text-muted">
+                      <i class="bi bi-info-circle me-1" aria-hidden="true"></i> Transfer fees may apply (InstaPay QR).
                     </div>
                   </div>
                 </div>
@@ -1733,9 +1694,26 @@ C.payment = async v => {
     });
   };
 
+  custInp.addEventListener('input', e => {
+    sessionStorage.setItem('kiosk_cname', e.target.value);
+    store.set('draft', { customer: e.target.value, type: getDiningType() });
+    renderSummaryAndGate();
+  });
+  document.querySelectorAll('input[name="type"]').forEach(r => {
+    r.addEventListener('change', () => store.set('draft', { customer: getCustName(), type: getDiningType() }));
+  });
+
   let submitting = false;
   const submitOrder = async () => {
     if (submitting) return;
+    const cname = getCustName();
+    if (cname.length < 2) {
+      custInp.classList.add('is-invalid');
+      custInp.focus();
+      renderSummaryAndGate();
+      return;
+    }
+    custInp.classList.remove('is-invalid');
     const gcashStalls = stalls.filter(st => !st.isFree && state[st.vid].method === 'gcash');
     for (const st of gcashStalls) {
       if (!/^\d{13}$/.test(state[st.vid].ref)) {
@@ -1766,8 +1744,8 @@ C.payment = async v => {
       });
       const o = await API.place({
         items: cSync.items,
-        type: dr.type,
-        customer: dr.customer,
+        type: getDiningType(),
+        customer: cname,
         stallPayments,
         voucherCode: activeVoucher ? activeVoucher.code : ''
       });
@@ -1783,13 +1761,11 @@ C.payment = async v => {
       submitting = false;
       btn.innerHTML = origHtml;
 
-      /* If the voucher became invalid at submission (e.g., last use just claimed), clear it & let customer continue without it */
       if (err.fields?.voucher) {
         activeVoucher = null;
         voucherStore.clear();
         stalls = buildStalls();
         stalls.forEach(st => { if (state[st.vid]?.method === 'voucher') state[st.vid].method = 'cash' });
-        renderHeader();
         renderStallCards();
         renderSummaryAndGate();
         $('#submitErrBox').innerHTML = `
@@ -1828,13 +1804,12 @@ C.payment = async v => {
     submitOrder();
   });
 
-  renderHeader();
   renderStallCards();
   renderSummaryAndGate();
 
   const payVchCtrl = mountVoucherController({
     prefix: 'pay',
-    getCustomerName: () => dr.customer,
+    getCustomerName: getCustName,
     onTotalsChange: ({ active }) => {
       activeVoucher = active;
       stalls = buildStalls();
@@ -1842,7 +1817,6 @@ C.payment = async v => {
         if (st.isFree) state[st.vid].method = 'voucher';
         else if (state[st.vid].method === 'voucher') state[st.vid].method = 'cash';
       });
-      renderHeader();
       renderStallCards();
       renderSummaryAndGate();
     }
@@ -1943,6 +1917,7 @@ C.confirmation = async v => {
               </div>` : `
               <div class="alert alert-warning small py-2 mb-0 mt-1">
                 <i class="bi bi-hourglass-split me-1" aria-hidden="true"></i> <b>Waiting for stall to confirm:</b> ${esc(stallPaySummaryText(o))}
+                <div class="mt-1">Usually confirmed within ${esc(CONFIRM_WAIT_TEXT)}. If it takes longer, contact the stall.</div>
                 ${o.orderCode ? `<div class="mt-1">GCash Order Code: <code>${esc(o.orderCode)}</code></div>` : ''}
               </div>`}
           </div>`).join('')}
@@ -2010,7 +1985,7 @@ C.receipt = async v => {
         <div class="d-flex justify-content-between small"><span>SUBTOTAL</span><span>${peso(grandSubtotal)}</span></div>
         <div class="d-flex justify-content-between small text-discount mb-1"><span>VOUCHER ${esc(vCode)}</span><span>-${peso(grandDiscount)}</span></div>
       ` : ''}
-      <div class="d-flex justify-content-between fs-5"><b>GRAND TOTAL</b><b>${peso(grandTotal)}</b></div>
+      <div class="d-flex justify-content-between fs-5"><b>TOTAL</b><b>${peso(grandTotal)}</b></div>
       <hr>
       <div class="text-center small text-muted">Thank you! Please keep this receipt.</div>
     </div>
@@ -2020,19 +1995,38 @@ C.receipt = async v => {
 };
 
 const STEPS = [['pending', 'hourglass-split', 'Placed'], ['preparing', 'fire', 'Preparing'], ['ready', 'bag-check', 'Ready'], ['completed', 'emoji-smile', 'Completed']];
+const trackingSingleBadge = o => {
+  if (o.status === 'rejected' || o.orderStatus === 'Cancelled') return badge('Cancelled');
+  if (o.payStatus === 'Rejected') return badge('Rejected');
+  if (!o.code && (o.status === 'pending' || o.payStatus === 'submitted' || o.payStatus === 'Pending Verification')) {
+    return badge('submitted');
+  }
+  return badge(o.status);
+};
 let poll;
 C.tracking = async v => {
   clearInterval(poll);
   const no0 = (qs.get('no') || store.get('lastOrder', {}).no || '').toUpperCase();
   const code0 = (qs.get('code') || findCode(no0)).toUpperCase();
   const tok0 = (qs.get('token') || findKey(no0) || store.get('lastOrder', {}).token || '').toUpperCase();
+  const hasInitialOrder = !!(no0 && (code0 || tok0));
   v.innerHTML = `<div class="content-fade-in">${head('Track my order', 'Updates automatically every 10 seconds. Tracking numbers appear once your stall confirms the order.')}
-    <form id="tf" class="row g-2 mb-4" style="max-width:700px" novalidate>
+    ${hasInitialOrder ? `<div class="mb-3"><button type="button" class="btn btn-sm btn-link px-0 text-wmsu fw-semibold" id="toggleTrackFormBtn" aria-expanded="false" aria-controls="tf">Track a different order</button></div>` : ''}
+    <form id="tf" class="row g-2 mb-4" style="max-width:700px" ${hasInitialOrder ? 'hidden' : ''} novalidate>
       <div class="col-sm-5"><label for="tNo" class="visually-hidden">Order number</label><input id="tNo" name="no" class="form-control form-control-lg" placeholder="Order no. (e.g. WM...)" value="${esc(no0)}" required></div>
       <div class="col-sm-4"><label for="tCode" class="visually-hidden">Tracking or access code</label><input id="tCode" name="code" class="form-control form-control-lg" placeholder="Tracking code" maxlength="16" value="${esc(code0 || tok0)}" required></div>
       <div class="col-sm-3"><button class="btn btn-wmsu btn-lg w-100">Track</button></div>
     </form>
     <div id="tr" aria-live="polite"></div></div>`;
+  const toggleTrackBtn = $('#toggleTrackFormBtn'), trackForm = $('#tf');
+  if (toggleTrackBtn && trackForm) {
+    toggleTrackBtn.onclick = () => {
+      const open = trackForm.hidden;
+      trackForm.hidden = !open;
+      toggleTrackBtn.setAttribute('aria-expanded', String(open));
+      if (open) $('#tNo')?.focus();
+    };
+  }
   let cur = null, prevTrackSig = '';
   const show = async () => {
     try {
@@ -2048,7 +2042,7 @@ C.tracking = async v => {
       $('#tr').innerHTML = `
         <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
           <div>
-            <h2 class="h4 mb-0 fw-bold">${released.length ? `Tracking Code${released.length > 1 ? 's' : ''}: <span class="text-wmsu">${released.map(o => esc(o.code)).filter((x, i, a) => a.indexOf(x) === i).join(' · ')}</span>` : `<span class="badge-status badge-pending"><i class="bi bi-hourglass-split me-1" aria-hidden="true"></i> Waiting for stall to confirm</span>`}</h2>
+            <h2 class="h4 mb-0 fw-bold">${released.length ? `Tracking Code${released.length > 1 ? 's' : ''}: <span class="text-wmsu">${released.map(o => esc(o.code)).filter((x, i, a) => a.indexOf(x) === i).join(' · ')}</span>` : `Order Status: <span class="text-wmsu">Awaiting Stall Confirmation</span>`}</h2>
             <small class="text-muted">${orders.length} stall(s) in this order · Customer: ${esc(primary.customer)}</small>
           </div>
           <a class="btn btn-light btn-sm" href="${orderLink('receipt', primary)}"><i class="bi bi-receipt me-1" aria-hidden="true"></i> View receipt</a>
@@ -2061,12 +2055,13 @@ C.tracking = async v => {
                 <small class="text-muted">Order <strong class="text-wmsu">#${esc(o.no)}</strong> · ${o.discountAmount > 0 ? `Subtotal ${peso(o.subtotal)} · <span class="text-discount">Voucher ${esc(o.voucherCode)}: -${peso(o.discountAmount)}</span> · <strong>${peso(o.total)}</strong>` : peso(o.total)} · ${payMethodLabel(o.pay)}${o.code ? ` · Track: <strong class="text-wmsu">${esc(o.code)}</strong>` : ''}</small>
               </div>
               <div class="d-flex gap-1 align-items-center flex-wrap">
-                ${badge(o.status)} ${o.pay === 'cash' && o.payStatus === 'Unpaid' ? '' : badge(o.payStatus)}
+                ${trackingSingleBadge(o)}
               </div>
             </div>
             ${!o.code && o.status !== 'rejected' && o.payStatus !== 'Rejected' ? `
               <div class="alert alert-warning small py-2 mt-3 mb-0">
                 <i class="bi bi-hourglass-split me-1" aria-hidden="true"></i> <b>Waiting for stall to confirm:</b> ${esc(stallPaySummaryText(o))}
+                <div class="mt-1">Usually confirmed within ${esc(CONFIRM_WAIT_TEXT)}. If it takes longer, contact the stall.</div>
                 ${o.orderCode ? ` · Order Code: <code>${esc(o.orderCode)}</code>` : ''}
               </div>` : ''}
             <div class="stepper my-3">
