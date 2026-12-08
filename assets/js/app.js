@@ -492,7 +492,12 @@ const API = {
       m: 'POST',
       b: {
         code: String(code || '').replace(/\s+/g, '').toUpperCase(),
-        cart: (items || []).map(i => ({ food_id: +i.id, qty: +i.qty })),
+        cart: (items || []).map(i => ({
+          food_id: +i.id,
+          qty: +i.qty,
+          addon_cents: Math.max(0, Math.round(((+i.price) - (+(i.basePrice ?? i.price))) * 100)),
+          options_text: i.optionsText || ''
+        })),
         customer_name: customerName || '',
         device_id: getDeviceId()
       }
@@ -596,7 +601,12 @@ const API = {
     const payload = {
       order_type: it.type,
       guest_name: it.customer,
-      items: it.items.map(i => ({ food_id: i.id, qty: i.qty })),
+      items: it.items.map(i => ({
+        food_id: i.id,
+        qty: i.qty,
+        addon_cents: Math.max(0, Math.round(((+i.price) - (+(i.basePrice ?? i.price))) * 100)),
+        options_text: i.optionsText || ''
+      })),
       stall_payments: it.stallPayments || {},
       payment_method: it.pay || 'cash',
       voucher_code: it.voucherCode || '',
@@ -649,8 +659,822 @@ const API = {
   }
 };
 
+/* ---- Item Variants & Add-ons (reuses existing pill/checkbox UI, zero DB schema change) ---- */
+function getFoodOptions(f) {
+  const name = String(f?.name || '').toLowerCase();
+  const cat = String(f?.catName || '').toLowerCase();
+  const groups = [];
+
+  /* --- Dish-specific Crimson Snack Stop & snack/noodle varieties (checked before broad category fallbacks) --- */
+  if (/calamansi/.test(name)) {
+    groups.push({
+      key: 'size', label: 'Size', type: 'single',
+      choices: [
+        { label: 'Regular 16oz', delta: 0 },
+        { label: 'Large 22oz (+₱10)', delta: 10 }
+      ]
+    });
+    groups.push({
+      key: 'sugar', label: 'Sweetness', type: 'single',
+      choices: [{ label: '100% Sugar', delta: 0 }, { label: '50% Sugar', delta: 0 }, { label: '25% Sugar', delta: 0 }]
+    });
+    groups.push({
+      key: 'ice', label: 'Ice Level', type: 'single',
+      choices: [{ label: 'Regular Ice', delta: 0 }, { label: 'Less Ice', delta: 0 }, { label: 'No Ice', delta: 0 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Nata / Chia Seeds (+₱10)', delta: 10 }]
+    });
+  } else if (/cheese stick/.test(name)) {
+    groups.push({
+      key: 'powder', label: 'Flavor Powder', type: 'single',
+      choices: [
+        { label: 'Cheese', delta: 0 },
+        { label: 'BBQ', delta: 0 },
+        { label: 'Sour Cream', delta: 0 },
+        { label: 'Spicy Cheese', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'dip', label: 'Dip', type: 'single',
+      choices: [
+        { label: 'Mayo-Ketchup', delta: 0 },
+        { label: 'Cheese Dip (+₱5)', delta: 5 },
+        { label: 'Sweet Chili', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Extra Cheese Dip (+₱5)', delta: 5 }]
+    });
+  } else if (/fishball|kwek|calamares/.test(name)) {
+    groups.push({
+      key: 'sauce', label: 'Sauce', type: 'single',
+      choices: [
+        { label: 'Sweet', delta: 0 },
+        { label: 'Spicy', delta: 0 },
+        { label: 'Sweet & Spicy', delta: 0 },
+        { label: 'Spiced Vinegar', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Extra Sauce Cup (+₱5)', delta: 5 },
+        { label: 'Cucumber / Onion Bits (+₱5)', delta: 5 }
+      ]
+    });
+  } else if (/siomai/.test(name)) {
+    groups.push({
+      key: 'sauce', label: 'Sauce', type: 'single',
+      choices: [
+        { label: 'Toyomansi', delta: 0 },
+        { label: 'Toyomansi + Chili Garlic', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Extra Chili Garlic (+₱5)', delta: 5 },
+        { label: 'Add Rice — Siomai Rice (+₱15)', delta: 15 }
+      ]
+    });
+  } else if (/lumpia|shanghai|nugget/.test(name)) {
+    groups.push({
+      key: 'dip', label: 'Dip', type: 'single',
+      choices: [
+        { label: 'Sweet Chili', delta: 0 },
+        { label: 'BBQ Sauce', delta: 0 },
+        { label: 'Garlic Mayo', delta: 0 },
+        { label: 'Ketchup', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Extra Dip (+₱5)', delta: 5 },
+        { label: 'Add Steamed Rice (+₱15)', delta: 15 }
+      ]
+    });
+  } else if (/skewer/.test(name)) {
+    groups.push({
+      key: 'glaze', label: 'Glaze', type: 'single',
+      choices: [
+        { label: 'Original BBQ', delta: 0 },
+        { label: 'Spicy BBQ', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Spiced Vinegar Dip', delta: 0 },
+        { label: 'Add Steamed Rice (+₱15)', delta: 15 }
+      ]
+    });
+  } else if (/siopao/.test(name)) {
+    groups.push({
+      key: 'filling', label: 'Filling', type: 'single',
+      choices: [
+        { label: 'Asado', delta: 0 },
+        { label: 'Bola-Bola (+₱5)', delta: 5 }
+      ]
+    });
+    groups.push({
+      key: 'sauce', label: 'Sauce', type: 'single',
+      choices: [
+        { label: 'With Siopao Sauce', delta: 0 },
+        { label: 'Hot Sauce', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Extra Siopao Sauce (+₱5)', delta: 5 }]
+    });
+  } else if (/empanada/.test(name)) {
+    groups.push({
+      key: 'dip', label: 'Dip', type: 'single',
+      choices: [
+        { label: 'Spiced Vinegar', delta: 0 },
+        { label: 'Sweet Chili', delta: 0 },
+        { label: 'None', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Extra Dip (+₱5)', delta: 5 }]
+    });
+  } else if (/pancit canton/.test(name)) {
+    groups.push({
+      key: 'flavor', label: 'Flavor', type: 'single',
+      choices: [
+        { label: 'Chilimansi', delta: 0 },
+        { label: 'Kalamansi', delta: 0 },
+        { label: 'Sweet & Spicy', delta: 0 },
+        { label: 'Original', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Fried / Boiled Egg (+₱15)', delta: 15 },
+        { label: '2 pcs Siomai Topper (+₱15)', delta: 15 }
+      ]
+    });
+  } else if (/instant noodle|spicy.*noodle/.test(name)) {
+    groups.push({
+      key: 'spice', label: 'Spice Level', type: 'single',
+      choices: [
+        { label: 'Regular Spicy', delta: 0 },
+        { label: 'Extra Hot', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Boiled / Poached Egg (+₱15)', delta: 15 },
+        { label: 'Cheese Slice (+₱10)', delta: 10 },
+        { label: '2 pcs Siomai Topper (+₱15)', delta: 15 }
+      ]
+    });
+  } else if (/loaded cheese fries/.test(name)) {
+    groups.push({
+      key: 'cheeseStyle', label: 'Cheese Style', type: 'single',
+      choices: [
+        { label: 'Classic Cheddar', delta: 0 },
+        { label: 'Spicy Cheese', delta: 0 },
+        { label: 'Cheese & Garlic Mayo', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Bacon Bits (+₱15)', delta: 15 },
+        { label: 'Extra Cheese Sauce (+₱10)', delta: 10 },
+        { label: 'Beef Bits (+₱20)', delta: 20 }
+      ]
+    });
+  } else if (/fries/.test(name)) {
+    groups.push({
+      key: 'size', label: 'Size', type: 'single',
+      choices: [{ label: 'Regular', delta: 0 }, { label: 'Large (+₱15)', delta: 15 }]
+    });
+    groups.push({
+      key: 'powder', label: 'Flavor Powder', type: 'single',
+      choices: [
+        { label: 'Plain Salted', delta: 0 },
+        { label: 'Cheese', delta: 0 },
+        { label: 'BBQ', delta: 0 },
+        { label: 'Sour Cream', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'dip', label: 'Dip', type: 'single',
+      choices: [
+        { label: 'Ketchup', delta: 0 },
+        { label: 'Garlic Mayo', delta: 0 },
+        { label: 'Cheese Dip (+₱10)', delta: 10 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Extra Cheese Dip (+₱10)', delta: 10 }]
+    });
+  } else if (/^soda$|\bsoda\b/.test(name)) {
+    groups.push({
+      key: 'flavor', label: 'Flavor', type: 'single',
+      choices: [
+        { label: 'Coke', delta: 0 },
+        { label: 'Coke Zero', delta: 0 },
+        { label: 'Sprite', delta: 0 },
+        { label: 'Royal', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'size', label: 'Size', type: 'single',
+      choices: [
+        { label: 'Regular', delta: 0 },
+        { label: 'Medium (+₱10)', delta: 10 },
+        { label: 'Large (+₱20)', delta: 20 }
+      ]
+    });
+    groups.push({
+      key: 'ice', label: 'Ice Level', type: 'single',
+      choices: [{ label: 'Regular Ice', delta: 0 }, { label: 'Less Ice', delta: 0 }, { label: 'No Ice', delta: 0 }]
+    });
+  } else if (/crispy chicken burger|chicken burger/.test(name)) {
+    groups.push({
+      key: 'style', label: 'Fillet Style', type: 'single',
+      choices: [
+        { label: 'Original Crispy', delta: 0 },
+        { label: 'Spicy Buffalo (+₱5)', delta: 5 },
+        { label: 'Garlic Mayo', delta: 0 },
+        { label: 'Honey Mustard', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'veggies', label: 'Veggies', type: 'single',
+      choices: [
+        { label: 'With Lettuce', delta: 0 },
+        { label: 'Extra Pickles', delta: 0 },
+        { label: 'Bun & Fillet Only', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Cheese Slice (+₱10)', delta: 10 },
+        { label: 'Fried Egg (+₱15)', delta: 15 },
+        { label: 'Coleslaw Topper (+₱10)', delta: 10 }
+      ]
+    });
+  } else if (/double burger/.test(name)) {
+    groups.push({
+      key: 'sauce', label: 'Sauce', type: 'single',
+      choices: [
+        { label: 'Classic Burger Sauce', delta: 0 },
+        { label: 'Spicy Sauce', delta: 0 },
+        { label: 'Smoky BBQ', delta: 0 },
+        { label: 'Garlic Mayo', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'veggies', label: 'Veggies', type: 'single',
+      choices: [
+        { label: 'With Lettuce & Onion', delta: 0 },
+        { label: 'No Onions', delta: 0 },
+        { label: 'Plain (Meat & Cheese Only)', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Double Cheese (+₱10)', delta: 10 },
+        { label: 'Fried Egg (+₱15)', delta: 15 },
+        { label: 'Bacon Strips (+₱20)', delta: 20 }
+      ]
+    });
+  } else if (/cheeseburger|\bburger\b/.test(name)) {
+    groups.push({
+      key: 'sauce', label: 'Sauce', type: 'single',
+      choices: [
+        { label: 'Classic Burger Sauce', delta: 0 },
+        { label: 'Spicy Sauce', delta: 0 },
+        { label: 'BBQ & Mayo', delta: 0 },
+        { label: 'Ketchup & Mayo', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'veggies', label: 'Veggies', type: 'single',
+      choices: [
+        { label: 'With Lettuce & Onion', delta: 0 },
+        { label: 'No Onions', delta: 0 },
+        { label: 'Plain (Meat & Cheese Only)', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Extra Cheese Slice (+₱10)', delta: 10 },
+        { label: 'Fried Egg (+₱15)', delta: 15 },
+        { label: 'Extra Beef Patty (+₱25)', delta: 25 },
+        { label: 'Caramelized Onions (+₱8)', delta: 8 }
+      ]
+    });
+  } else if (/iced tea/.test(name)) {
+    groups.push({
+      key: 'flavor', label: 'Flavor', type: 'single',
+      choices: [
+        { label: 'Classic Lemon', delta: 0 },
+        { label: 'Red Iced Tea', delta: 0 },
+        { label: 'Calamansi Iced Tea', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'size', label: 'Size', type: 'single',
+      choices: [
+        { label: 'Regular', delta: 0 },
+        { label: 'Medium (+₱10)', delta: 10 },
+        { label: 'Large (+₱20)', delta: 20 }
+      ]
+    });
+    groups.push({
+      key: 'ice', label: 'Ice Level', type: 'single',
+      choices: [{ label: 'Regular Ice', delta: 0 }, { label: 'Less Ice', delta: 0 }, { label: 'No Ice', delta: 0 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Extra Calamansi / Lemon (+₱5)', delta: 5 }]
+    });
+  } else if (/water/.test(name)) {
+    groups.push({
+      key: 'temp', label: 'Temperature', type: 'single',
+      choices: [
+        { label: 'Chilled (Cold)', delta: 0 },
+        { label: 'Room Temperature', delta: 0 }
+      ]
+    });
+  } else if (cat.includes('drink')) {
+    groups.push({
+      key: 'size', label: 'Size', type: 'single',
+      choices: [
+        { label: 'Small', delta: 0 },
+        { label: 'Medium (+₱10)', delta: 10 },
+        { label: 'Large (+₱20)', delta: 20 }
+      ]
+    });
+    groups.push({
+      key: 'sugar', label: 'Sugar Level', type: 'single',
+      choices: [{ label: '100% Sugar', delta: 0 }, { label: '50% Sugar', delta: 0 }, { label: '25% Sugar', delta: 0 }]
+    });
+    groups.push({
+      key: 'ice', label: 'Ice Level', type: 'single',
+      choices: [{ label: 'Regular Ice', delta: 0 }, { label: 'Less Ice', delta: 0 }, { label: 'No Ice', delta: 0 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Pearls / Nata (+₱10)', delta: 10 }]
+    });
+  } else if (/cheesy hotdog/.test(name)) {
+    groups.push({
+      key: 'sauce', label: 'Cheese & Sauce', type: 'single',
+      choices: [
+        { label: 'Classic Cheese & Ketchup-Mayo', delta: 0 },
+        { label: 'Spicy Cheese', delta: 0 },
+        { label: 'Cheese & Mustard', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'onions', label: 'Onions', type: 'single',
+      choices: [
+        { label: 'With Diced Onions', delta: 0 },
+        { label: 'No Onions', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Extra Cheese Drizzle (+₱10)', delta: 10 },
+        { label: 'Chili Meat Topper (+₱15)', delta: 15 },
+        { label: 'Bacon Bits (+₱12)', delta: 12 }
+      ]
+    });
+  } else if (/hotdog sandwich/.test(name)) {
+    groups.push({
+      key: 'dressing', label: 'Dressing', type: 'single',
+      choices: [
+        { label: 'Ketchup & Mayo', delta: 0 },
+        { label: 'Ketchup, Mayo & Mustard', delta: 0 },
+        { label: 'BBQ & Mayo', delta: 0 },
+        { label: 'Spicy Mayo', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'bun', label: 'Bun', type: 'single',
+      choices: [
+        { label: 'Soft Bun', delta: 0 },
+        { label: 'Lightly Toasted', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Melted Cheese (+₱10)', delta: 10 },
+        { label: 'Diced Onions & Relish (+₱5)', delta: 5 },
+        { label: 'Bacon Bits (+₱12)', delta: 12 }
+      ]
+    });
+  } else if (/grilled hotdog|^hotdog$/.test(name)) {
+    groups.push({
+      key: 'sauce', label: 'Sauce', type: 'single',
+      choices: [
+        { label: 'Ketchup & Mayo', delta: 0 },
+        { label: 'BBQ & Mayo', delta: 0 },
+        { label: 'Ketchup & Mustard', delta: 0 },
+        { label: 'Plain (No Sauce)', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Cheese Drizzle (+₱8)', delta: 8 },
+        { label: 'Marshmallow Topper (+₱5)', delta: 5 },
+        { label: 'Toasted Garlic / Onion Bits (+₱5)', delta: 5 }
+      ]
+    });
+  } else if (/egg sandwich/.test(name)) {
+    groups.push({
+      key: 'egg', label: 'Egg Style', type: 'single',
+      choices: [
+        { label: 'Sunny-Side Up', delta: 0 },
+        { label: 'Well-Done', delta: 0 },
+        { label: 'Scrambled', delta: 0 },
+        { label: 'Egg Mayo Spread', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'spread', label: 'Spread', type: 'single',
+      choices: [
+        { label: 'Classic Mayo', delta: 0 },
+        { label: 'Spicy Mayo', delta: 0 },
+        { label: 'Ketchup & Mayo', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'bread', label: 'Bread', type: 'single',
+      choices: [
+        { label: 'Soft', delta: 0 },
+        { label: 'Toasted', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Cheese Slice (+₱10)', delta: 10 },
+        { label: 'Sweet Ham Slice (+₱15)', delta: 15 },
+        { label: 'Extra Egg (+₱15)', delta: 15 }
+      ]
+    });
+  } else if (/ham.*cheese sandwich|ham & cheese/.test(name)) {
+    groups.push({
+      key: 'bread', label: 'Bread', type: 'single',
+      choices: [
+        { label: 'Toasted', delta: 0 },
+        { label: 'Soft (Untoasted)', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'spread', label: 'Spread', type: 'single',
+      choices: [
+        { label: 'Classic Mayo', delta: 0 },
+        { label: 'Honey Mustard', delta: 0 },
+        { label: 'Spicy Mayo', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'veggies', label: 'Veggies', type: 'single',
+      choices: [
+        { label: 'With Lettuce', delta: 0 },
+        { label: 'Lettuce & Tomato', delta: 0 },
+        { label: 'No Veggies', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Fried Egg (+₱15)', delta: 15 },
+        { label: 'Extra Cheese Slice (+₱10)', delta: 10 },
+        { label: 'Extra Sweet Ham (+₱15)', delta: 15 }
+      ]
+    });
+  } else if (cat.includes('burger') || cat.includes('sandwich') || /hotdog/.test(name)) {
+    groups.push({
+      key: 'spice', label: 'Style', type: 'single',
+      choices: [{ label: 'Regular', delta: 0 }, { label: 'Spicy (+₱5)', delta: 5 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Extra Cheese (+₱10)', delta: 10 }, { label: 'Fried Egg (+₱15)', delta: 15 }]
+    });
+  } else if (/garlic parmesan chicken/.test(name)) {
+    groups.push({
+      key: 'part', label: 'Part', type: 'single',
+      choices: [{ label: 'Any Available', delta: 0 }, { label: 'Leg / Thigh', delta: 0 }, { label: 'Breast / Wing', delta: 0 }]
+    });
+    groups.push({
+      key: 'dip', label: 'Dip', type: 'single',
+      choices: [{ label: 'Garlic Mayo', delta: 0 }, { label: 'Gravy', delta: 0 }]
+    });
+    groups.push({
+      key: 'rice', label: 'Rice', type: 'single',
+      choices: [{ label: 'Plain Rice', delta: 0 }, { label: 'Garlic Rice (+₱10)', delta: 10 }, { label: 'Extra Rice (+₱18)', delta: 18 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Extra Garlic Parm Coating (+₱5)', delta: 5 }, { label: 'Fried Egg (+₱15)', delta: 15 }]
+    });
+  } else if (/spicy fried chicken/.test(name)) {
+    groups.push({
+      key: 'part', label: 'Part', type: 'single',
+      choices: [{ label: 'Any Available', delta: 0 }, { label: 'Leg / Thigh', delta: 0 }, { label: 'Breast / Wing', delta: 0 }]
+    });
+    groups.push({
+      key: 'heat', label: 'Heat Level', type: 'single',
+      choices: [{ label: 'Regular Spicy', delta: 0 }, { label: 'Extra Hot', delta: 0 }]
+    });
+    groups.push({
+      key: 'rice', label: 'Rice', type: 'single',
+      choices: [{ label: 'Plain Rice', delta: 0 }, { label: 'Garlic Rice (+₱10)', delta: 10 }, { label: 'Extra Rice (+₱18)', delta: 18 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Extra Gravy (+₱5)', delta: 5 }, { label: 'Garlic Mayo Dip (+₱5)', delta: 5 }, { label: 'Fried Egg (+₱15)', delta: 15 }]
+    });
+  } else if (/fried chicken/.test(name)) {
+    groups.push({
+      key: 'part', label: 'Part', type: 'single',
+      choices: [{ label: 'Any Available', delta: 0 }, { label: 'Leg / Thigh', delta: 0 }, { label: 'Breast / Wing', delta: 0 }]
+    });
+    groups.push({
+      key: 'flavor', label: 'Flavor', type: 'single',
+      choices: [
+        { label: 'Original Classic', delta: 0 },
+        { label: 'Spicy (+₱5)', delta: 5 },
+        { label: 'Soy Garlic (+₱10)', delta: 10 },
+        { label: 'Honey Glazed (+₱10)', delta: 10 }
+      ]
+    });
+    groups.push({
+      key: 'rice', label: 'Rice', type: 'single',
+      choices: [{ label: 'Plain Rice', delta: 0 }, { label: 'Garlic Rice (+₱10)', delta: 10 }, { label: 'Extra Rice (+₱18)', delta: 18 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Extra Gravy (+₱5)', delta: 5 }, { label: 'Fried Egg (+₱15)', delta: 15 }, { label: 'Spiced Vinegar Dip', delta: 0 }]
+    });
+  } else if (/adobo/.test(name) && (+f?.vendorId === 2 || /^chicken adobo$/.test(name))) {
+    groups.push({
+      key: 'part', label: 'Part', type: 'single',
+      choices: [
+        { label: 'Any Available', delta: 0 },
+        { label: 'Leg / Thigh', delta: 0 },
+        { label: 'Breast / Wing', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'style', label: 'Adobo Style', type: 'single',
+      choices: [
+        { label: 'Classic Saucy', delta: 0 },
+        { label: 'Reduced / Tuyo', delta: 0 },
+        { label: 'Spicy Adobo (+₱5)', delta: 5 }
+      ]
+    });
+    groups.push({
+      key: 'rice', label: 'Rice', type: 'single',
+      choices: [{ label: 'Plain Rice', delta: 0 }, { label: 'Garlic Rice (+₱10)', delta: 10 }, { label: 'Extra Rice (+₱18)', delta: 18 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Hard-Boiled Egg (+₱15)', delta: 15 },
+        { label: 'Extra Potatoes (+₱10)', delta: 10 },
+        { label: 'Extra Adobo Sauce (+₱5)', delta: 5 }
+      ]
+    });
+  } else if (/adobo/.test(name)) {
+    groups.push({
+      key: 'style', label: 'Style', type: 'single',
+      choices: [{ label: 'Classic Saucy', delta: 0 }, { label: 'Spicy Adobo (+₱5)', delta: 5 }, { label: 'Extra Garlic', delta: 0 }]
+    });
+    groups.push({
+      key: 'rice', label: 'Rice', type: 'single',
+      choices: [{ label: 'Plain Rice', delta: 0 }, { label: 'Garlic Rice (+₱10)', delta: 10 }, { label: 'Extra Rice (+₱18)', delta: 18 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Boiled / Fried Egg (+₱15)', delta: 15 }, { label: 'Extra Adobo Sauce (+₱5)', delta: 5 }]
+    });
+  } else if (/teriyaki/.test(name)) {
+    groups.push({
+      key: 'glaze', label: 'Glaze', type: 'single',
+      choices: [{ label: 'Original Teriyaki', delta: 0 }, { label: 'Spicy Teriyaki (+₱5)', delta: 5 }]
+    });
+    groups.push({
+      key: 'rice', label: 'Rice', type: 'single',
+      choices: [{ label: 'Plain Rice', delta: 0 }, { label: 'Garlic Rice (+₱10)', delta: 10 }, { label: 'Extra Rice (+₱18)', delta: 18 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Sunny-Side Egg (+₱15)', delta: 15 }, { label: 'Extra Teriyaki Glaze (+₱5)', delta: 5 }]
+    });
+  } else if (/tocino/.test(name)) {
+    groups.push({
+      key: 'egg', label: 'Egg Style', type: 'single',
+      choices: [{ label: 'Sunny-Side Up', delta: 0 }, { label: 'Well-Done', delta: 0 }, { label: 'Scrambled', delta: 0 }]
+    });
+    groups.push({
+      key: 'rice', label: 'Rice', type: 'single',
+      choices: [{ label: 'Garlic Rice (Included)', delta: 0 }, { label: 'Plain Rice', delta: 0 }, { label: 'Extra Garlic Rice (+₱18)', delta: 18 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Spiced Vinegar Dip', delta: 0 }, { label: 'Sliced Tomato / Atchara (+₱5)', delta: 5 }, { label: 'Extra Egg (+₱15)', delta: 15 }]
+    });
+  } else if (/sisig/.test(name)) {
+    groups.push({
+      key: 'spice', label: 'Spice Level', type: 'single',
+      choices: [{ label: 'Mild', delta: 0 }, { label: 'Regular Chili', delta: 0 }, { label: 'Extra Spicy', delta: 0 }]
+    });
+    groups.push({
+      key: 'style', label: 'Style', type: 'single',
+      choices: [{ label: 'With Mayo & Calamansi', delta: 0 }, { label: 'No Mayo', delta: 0 }]
+    });
+    groups.push({
+      key: 'rice', label: 'Rice', type: 'single',
+      choices: [{ label: 'Plain Rice', delta: 0 }, { label: 'Garlic Rice (+₱10)', delta: 10 }, { label: 'Extra Rice (+₱18)', delta: 18 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Topped with Egg (+₱15)', delta: 15 }, { label: 'Extra Calamansi & Chili (+₱5)', delta: 5 }]
+    });
+  } else if (/curry/.test(name)) {
+    groups.push({
+      key: 'spice', label: 'Spice Level', type: 'single',
+      choices: [{ label: 'Mild Creamy', delta: 0 }, { label: 'Medium Spicy', delta: 0 }, { label: 'Extra Spicy (+₱5)', delta: 5 }]
+    });
+    groups.push({
+      key: 'rice', label: 'Rice', type: 'single',
+      choices: [{ label: 'Plain Rice', delta: 0 }, { label: 'Garlic Rice (+₱10)', delta: 10 }, { label: 'Extra Rice (+₱18)', delta: 18 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Boiled / Fried Egg (+₱15)', delta: 15 }, { label: 'Extra Curry Sauce (+₱5)', delta: 5 }]
+    });
+  } else if (/tapsilog/.test(name)) {
+    groups.push({
+      key: 'egg', label: 'Egg Style', type: 'single',
+      choices: [
+        { label: 'Sunny-Side Up', delta: 0 },
+        { label: 'Well-Done', delta: 0 },
+        { label: 'Scrambled', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'tapa', label: 'Tapa Style', type: 'single',
+      choices: [
+        { label: 'Classic Savory', delta: 0 },
+        { label: 'Spicy Tapa', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'rice', label: 'Rice', type: 'single',
+      choices: [
+        { label: 'Garlic Rice (Included)', delta: 0 },
+        { label: 'Plain Rice', delta: 0 },
+        { label: 'Extra Garlic Rice (+₱18)', delta: 18 }
+      ]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Spiced Vinegar Dip', delta: 0 },
+        { label: 'Atchara / Sliced Tomato (+₱5)', delta: 5 },
+        { label: 'Extra Egg (+₱15)', delta: 15 }
+      ]
+    });
+  } else if (/sinigang/.test(name)) {
+    groups.push({
+      key: 'broth', label: 'Broth', type: 'single',
+      choices: [
+        { label: 'Classic Asim', delta: 0 },
+        { label: 'Extra Sour', delta: 0 },
+        { label: 'Mild', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'dip', label: 'Sawsawan (Dip)', type: 'single',
+      choices: [
+        { label: 'Patis + Calamansi', delta: 0 },
+        { label: 'Patis + Calamansi & Chili', delta: 0 },
+        { label: 'None', delta: 0 }
+      ]
+    });
+    groups.push({
+      key: 'rice', label: 'Rice', type: 'single',
+      choices: [{ label: 'Plain Rice', delta: 0 }, { label: 'Garlic Rice (+₱10)', delta: 10 }, { label: 'Extra Rice (+₱18)', delta: 18 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [
+        { label: 'Extra Sabaw (Free)', delta: 0 },
+        { label: 'Extra Veggies — Kangkong & Labanos (+₱10)', delta: 10 }
+      ]
+    });
+  } else if (/extra.*egg/.test(name)) {
+    groups.push({
+      key: 'eggStyle', label: 'Egg Style', type: 'single',
+      choices: [
+        { label: 'Sunny-Side Up', delta: 0 },
+        { label: 'Well-Done', delta: 0 },
+        { label: 'Scrambled', delta: 0 },
+        { label: 'Hard-Boiled', delta: 0 }
+      ]
+    });
+  } else if (/extra.*garlic rice/.test(name)) {
+    groups.push({
+      key: 'garlic', label: 'Garlic Level', type: 'single',
+      choices: [
+        { label: 'Regular Toasted Garlic', delta: 0 },
+        { label: 'Extra Garlic Bits', delta: 0 },
+        { label: 'Light Garlic', delta: 0 }
+      ]
+    });
+  } else if (cat.includes('rice') || /chicken/.test(name)) {
+    if (!/extra/.test(name)) {
+      groups.push({
+        key: 'spice', label: 'Condiment / Spice', type: 'single',
+        choices: [
+          { label: 'Regular', delta: 0 },
+          { label: 'With Chili / Calamansi', delta: 0 }
+        ]
+      });
+      groups.push({
+        key: 'rice', label: 'Rice', type: 'single',
+        choices: [
+          { label: 'Plain Rice', delta: 0 },
+          { label: 'Garlic Rice (+₱10)', delta: 10 },
+          { label: 'Extra Rice (+₱18)', delta: 18 }
+        ]
+      });
+      groups.push({
+        key: 'addons', label: 'Add-ons', type: 'multi',
+        choices: [{ label: 'Extra Sauce (+₱5)', delta: 5 }, { label: 'Fried Egg (+₱15)', delta: 15 }]
+      });
+    }
+  } else if (cat.includes('dessert') || /halo|leche flan|mais con yelo|buko pandan|ube halaya|maja blanca|bibingka|turon|banana cue|camote cue/.test(name)) {
+    if (/halo|mais|buko|sago/.test(name)) {
+      groups.push({
+        key: 'size', label: 'Size', type: 'single',
+        choices: [{ label: 'Regular', delta: 0 }, { label: 'Large (+₱15)', delta: 15 }]
+      });
+      groups.push({
+        key: 'sweet', label: 'Sweetness', type: 'single',
+        choices: [{ label: 'Normal Sweet', delta: 0 }, { label: 'Less Sweet', delta: 0 }]
+      });
+      groups.push({
+        key: 'addons', label: 'Add-ons', type: 'multi',
+        choices: [
+          { label: 'Extra Leche Flan (+₱15)', delta: 15 },
+          { label: 'Extra Ube Halaya (+₱12)', delta: 12 },
+          { label: 'Ice Cream Scoop (+₱15)', delta: 15 }
+        ]
+      });
+    } else {
+      groups.push({
+        key: 'size', label: 'Size', type: 'single',
+        choices: [{ label: 'Regular', delta: 0 }, { label: 'Large (+₱15)', delta: 15 }]
+      });
+      groups.push({
+        key: 'addons', label: 'Add-ons', type: 'multi',
+        choices: [{ label: 'Extra Caramel / Latik (+₱5)', delta: 5 }, { label: 'Grated Cheese (+₱8)', delta: 8 }]
+      });
+    }
+  } else if (cat.includes('snack') || cat.includes('noodle')) {
+    groups.push({
+      key: 'dip', label: 'Dip', type: 'single',
+      choices: [{ label: 'Sweet Chili', delta: 0 }, { label: 'Mayo-Ketchup', delta: 0 }, { label: 'Spiced Vinegar', delta: 0 }]
+    });
+    groups.push({
+      key: 'addons', label: 'Add-ons', type: 'multi',
+      choices: [{ label: 'Extra Dip (+₱5)', delta: 5 }]
+    });
+  }
+  return groups;
+}
+
 /* ---- Multi-Stall Cart (localStorage) ---- */
 const cart = {
+  keyOf: i => `${i.id}::${i.optionsText || ''}`,
   get: () => store.get('cart2', { items: [], notes: {} }),
   save(c, bump = false) { store.set('cart2', c); updateCart(bump) },
   count: () => cart.get().items.reduce((s, i) => s + i.qty, 0),
@@ -659,7 +1483,11 @@ const cart = {
     const combos = (_memKiosk?.combos || store.get('wmsu_combos_v1', [])) || [];
     if (!items.length || !combos.length) return { savings: 0, applied: [] };
     const qtyMap = {}, priceMap = {}, vidSet = new Set();
-    items.forEach(i => { qtyMap[i.id] = (qtyMap[i.id] || 0) + i.qty; priceMap[i.id] = +i.price; vidSet.add(+i.vendorId); });
+    items.forEach(i => {
+      qtyMap[i.id] = (qtyMap[i.id] || 0) + i.qty;
+      priceMap[i.id] = +(i.basePrice ?? i.price);
+      vidSet.add(+i.vendorId);
+    });
     let totalSaveCents = 0;
     const applied = [];
     vidSet.forEach(vid => {
@@ -700,65 +1528,81 @@ const cart = {
     const { savings } = cart.comboBreakdown(items);
     return Math.max(0, raw - savings);
   },
-  qtyOf: id => cart.get().items.find(x => x.id === +id)?.qty || 0,
+  qtyOf: id => cart.get().items.filter(x => x.id === +id).reduce((s, x) => s + x.qty, 0),
   syncMedia(foods) {
     const c = cart.get();
     let changed = false;
     c.items.forEach(i => {
       const f = foods.find(x => x.id === +i.id);
-      if (f && (i.imagePath !== f.imagePath || i.thumbPath !== f.thumbPath || i.avgColor !== f.avgColor || i.lqip !== f.lqip)) {
-        i.imagePath = f.imagePath || '';
-        i.thumbPath = f.thumbPath || f.imagePath || '';
-        i.avgColor = f.avgColor || '';
-        i.lqip = f.lqip || '';
-        delete i.img;
-        changed = true;
+      if (f) {
+        if (i.basePrice == null) { i.basePrice = +f.price; changed = true; }
+        if (i.imagePath !== f.imagePath || i.thumbPath !== f.thumbPath || i.avgColor !== f.avgColor || i.lqip !== f.lqip) {
+          i.imagePath = f.imagePath || '';
+          i.thumbPath = f.thumbPath || f.imagePath || '';
+          i.avgColor = f.avgColor || '';
+          i.lqip = f.lqip || '';
+          delete i.img;
+          changed = true;
+        }
       }
     });
     if (changed) store.set('cart2', c);
     return c;
   },
-  async add(f, qty = 1, note = '') {
+  async add(f, qty = 1, note = '', optInfo = null) {
     const c = cart.get();
     const maxQ = f.stockQty != null ? Math.min(20, f.stockQty) : 20;
-    const i = c.items.find(x => x.id === f.id);
+    const optionsText = optInfo?.text || '';
+    const unitPrice = optInfo?.unitPrice != null ? +optInfo.unitPrice : +f.price;
+    const i = c.items.find(x => x.id === f.id && (x.optionsText || '') === optionsText);
     if (i) {
       i.qty = Math.min(maxQ, i.qty + qty);
+      i.basePrice = +f.price;
+      i.price = unitPrice;
       i.imagePath = f.imagePath || '';
       i.thumbPath = f.thumbPath || f.imagePath || '';
       i.avgColor = f.avgColor || '';
       i.lqip = f.lqip || '';
       if (note) i.note = note;
     } else {
-      c.items.push({ id: f.id, vendorId: f.vendorId, name: f.name, price: f.price, emoji: f.emoji, imagePath: f.imagePath || '', thumbPath: f.thumbPath || f.imagePath || '', avgColor: f.avgColor || '', lqip: f.lqip || '', qty: Math.min(maxQ, qty), note });
+      c.items.push({ id: f.id, vendorId: f.vendorId, name: f.name, optionsText, basePrice: +f.price, price: unitPrice, emoji: f.emoji, imagePath: f.imagePath || '', thumbPath: f.thumbPath || f.imagePath || '', avgColor: f.avgColor || '', lqip: f.lqip || '', qty: Math.min(maxQ, qty), note });
     }
     cart.save(c, true);
-    toast(`${f.name} added to cart`);
+    toast(`${f.name}${optionsText ? ` (${optionsText})` : ''} added to cart`);
     return true;
   },
   addMany(list, label) {
     const c = cart.get();
     list.forEach(f => {
       const maxQ = f.stockQty != null ? Math.min(20, f.stockQty) : 20;
-      const i = c.items.find(x => x.id === f.id);
+      const i = c.items.find(x => x.id === f.id && !(x.optionsText || ''));
       if (i) {
         i.qty = Math.min(maxQ, i.qty + 1);
+        i.basePrice = +f.price;
         i.imagePath = f.imagePath || '';
         i.thumbPath = f.thumbPath || f.imagePath || '';
         i.avgColor = f.avgColor || '';
         i.lqip = f.lqip || '';
       } else {
-        c.items.push({ id: f.id, vendorId: f.vendorId, name: f.name, price: f.price, emoji: f.emoji, imagePath: f.imagePath || '', thumbPath: f.thumbPath || f.imagePath || '', avgColor: f.avgColor || '', lqip: f.lqip || '', qty: 1, note: '' });
+        c.items.push({ id: f.id, vendorId: f.vendorId, name: f.name, optionsText: '', basePrice: +f.price, price: f.price, emoji: f.emoji, imagePath: f.imagePath || '', thumbPath: f.thumbPath || f.imagePath || '', avgColor: f.avgColor || '', lqip: f.lqip || '', qty: 1, note: '' });
       }
     });
     cart.save(c, true);
     toast(`${label} (${list.length} items) added to cart`);
   },
-  setQty(id, d) {
-    const c = cart.get(), i = c.items.find(x => x.id == id);
+  setQty(idOrKey, d) {
+    const c = cart.get();
+    const sKey = String(idOrKey);
+    const i = sKey.includes('::')
+      ? c.items.find(x => cart.keyOf(x) === sKey)
+      : c.items.find(x => x.id == idOrKey);
     if (!i) return;
     i.qty = Math.min(20, i.qty + d);
-    if (i.qty < 1) c.items = c.items.filter(x => x.id != id);
+    if (i.qty < 1) {
+      c.items = sKey.includes('::')
+        ? c.items.filter(x => cart.keyOf(x) !== sKey)
+        : c.items.filter(x => x.id != idOrKey);
+    }
     cart.save(c, d > 0);
   },
   clear() { cart.save({ items: [], notes: {} }) }
@@ -1063,7 +1907,7 @@ function initKioskIdle() {
 
 /* ---- Shell: reusable header / sidebar / multi-column footer ---- */
 const NAV = {
-  customer: [['vendors.html', 'shop', 'Stalls & Menu'], ['tracking.html', 'geo-alt', 'Track Order'], ['history.html', 'clock-history', 'History']],
+  customer: [['vendors.html', 'shop', 'Stalls & Menu'], ['tracking.html', 'geo-alt', 'Track Order']],
   vendor: [['dashboard', 'speedometer2', 'Dashboard'], ['orders', 'bell', 'Incoming Orders'], ['menu', 'egg-fried', 'Food Menu'], ['categories', 'tags', 'Categories'], ['vouchers', 'ticket-perforated', 'Vouchers'], ['reports', 'graph-up', 'Sales Reports'], ['profile', 'person-badge', 'Profile']],
   admin: [['dashboard', 'speedometer2', 'Dashboard'], ['users', 'people', 'Users'], ['vendors', 'shop', 'Vendors'], ['foods', 'egg-fried', 'Food Items'], ['categories', 'tags', 'Categories'], ['vouchers', 'ticket-perforated', 'Vouchers'], ['orders', 'receipt', 'Orders'], ['payments', 'credit-card', 'Payments'], ['reports', 'graph-up', 'Reports'], ['settings', 'gear', 'Settings']]
 };
@@ -1096,7 +1940,6 @@ function renderFooter(hoursText = '7:00 AM – 6:00 PM') {
             <li><a href="vendors.html">Browse Campus Stalls</a></li>
             <li><a href="vendors.html#how-it-works">How Kiosk Ordering Works</a></li>
             <li><a href="tracking.html">Track My Order</a></li>
-            <li><a href="history.html">Order History &amp; Reorder</a></li>
           </ul>
         </nav>
         <nav aria-label="Staff portals">
@@ -1130,9 +1973,7 @@ function shell() {
       ? 'vendors.html'
       : p === 'tracking'
         ? 'tracking.html'
-        : p === 'history'
-          ? 'history.html'
-          : '';
+        : '';
     const onCart = ['cart', 'checkout', 'payment'].includes(p);
     const cachedS = getCachedKiosk()?.settings;
     const initHours = cachedS ? `${fmtTime12(cachedS.open)} – ${fmtTime12(cachedS.close)}` : '7:00 AM – 6:00 PM';

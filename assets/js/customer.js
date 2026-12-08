@@ -1,6 +1,13 @@
 /* Customer / student kiosk pages — Multi-stall cart, shared Voucher Code engine, GCash QR / Cash / ₱0 Free checkout & order tracking */
 const C = PAGES.customer, FOODS = {};
-const myOrders = () => store.get('myOrders', []).filter(x => x && x.no);
+try { localStorage.removeItem('myOrders'); } catch {}
+const myOrders = () => {
+  try { return (JSON.parse(sessionStorage.getItem('kiosk_session_orders') || '[]') || []).filter(x => x && x.no); }
+  catch { return []; }
+};
+const saveSessionOrders = list => {
+  try { sessionStorage.setItem('kiosk_session_orders', JSON.stringify(list)); } catch {}
+};
 const curV = () => +(qs.get('vendor') || qs.get('v') || store.get('vendorId') || 0);
 const PAYS = { cash: ['cash-coin', 'Cash at Counter'], gcash: ['qr-code-scan', 'GCash'], voucher: ['ticket-perforated-fill', 'Covered by Voucher'] };
 const head = (t, s = '') => `<div class="page-header mb-4"><h1 id="page-title" tabindex="-1" class="page-title">${t}</h1>${s ? `<p class="text-muted mb-0">${s}</p>` : ''}</div>`;
@@ -1172,6 +1179,28 @@ C['food-details'] = async v => {
     }
 
     let n = 1;
+    const optGroups = getFoodOptions(f);
+    const selectedOpts = {};
+    optGroups.forEach(g => {
+      selectedOpts[g.key] = g.type === 'single' ? 0 : new Set();
+    });
+    const calcOptUnitPrice = () => {
+      let delta = 0;
+      const labels = [];
+      optGroups.forEach(g => {
+        if (g.type === 'single') {
+          const ch = g.choices[selectedOpts[g.key]] || g.choices[0];
+          if (ch) { delta += ch.delta; labels.push(ch.label.replace(/\s*\(\+₱\d+\)/, '')); }
+        } else {
+          selectedOpts[g.key].forEach(idx => {
+            const ch = g.choices[idx];
+            if (ch) { delta += ch.delta; labels.push('+' + ch.label.replace(/\s*\(\+₱\d+\)/, '')); }
+          });
+        }
+      });
+      return { unitPrice: +(f.price + delta).toFixed(2), text: labels.join(', ') };
+    };
+
     v.innerHTML = `
       <div class="${isReval ? '' : 'content-fade-in'}">
         <a href="menu.html?vendor=${f.vendorId}" class="text-wmsu text-decoration-none small fw-semibold d-inline-flex align-items-center gap-1 mb-3">
@@ -1184,9 +1213,15 @@ C['food-details'] = async v => {
           <div class="col-lg-6 d-flex flex-column justify-content-center">
             <div class="small text-muted fw-semibold mb-1"><i class="bi bi-shop text-wmsu me-1" aria-hidden="true"></i>${esc(f.vendorName)} · ${esc(f.catName)}</div>
             <h1 id="page-title" tabindex="-1" class="fw-bold mb-2">${esc(f.name)}</h1>
-            <div class="price-ink fs-3 mb-2">${peso(f.price)}</div>
+            <div class="price-ink fs-3 mb-2" id="fdPrice">${peso(f.price)}</div>
             ${f.stockQty != null ? `<div class="mb-3"><span class="badge-status badge-${f.stockQty > 5 ? 'neutral' : f.stockQty > 0 ? 'pending' : 'danger'}">${f.stockQty > 0 ? f.stockQty + ' serving(s) remaining' : 'Sold out'}</span></div>` : ''}
-            <p class="lead text-muted mb-4">${esc(f.desc)}</p>
+            <p class="lead text-muted mb-3">${esc(f.desc)}</p>
+            ${optGroups.length ? `<div id="fdOptions" class="mb-3">${optGroups.map(g => `
+              <div class="mb-3">
+                <div class="form-label mb-1">${esc(g.label)}</div>
+                ${g.type === 'single' ? `<div class="d-flex flex-wrap gap-2">${g.choices.map((ch, idx) => `<button type="button" class="pill ${idx === 0 ? 'active' : ''}" data-opt-key="${esc(g.key)}" data-opt-idx="${idx}" aria-pressed="${idx === 0}">${esc(ch.label)}</button>`).join('')}</div>`
+                : `<div class="d-flex flex-wrap gap-3">${g.choices.map((ch, idx) => `<label class="form-check form-check-inline mb-0"><input class="form-check-input" type="checkbox" data-opt-multi="${esc(g.key)}" data-opt-idx="${idx}"> <span class="form-check-label">${esc(ch.label)}</span></label>`).join('')}</div>`}
+              </div>`).join('')}</div>` : ''}
             <div class="d-flex align-items-center gap-3 mb-4">
               <span class="fw-semibold">Quantity:</span>
               <div class="qty"><button type="button" data-act="dq" data-d="-1" aria-label="Decrease quantity">−</button><span id="n" class="fs-4" aria-live="polite">1</span><button type="button" data-act="dq" data-d="1" aria-label="Increase quantity">+</button></div>
@@ -1200,9 +1235,34 @@ C['food-details'] = async v => {
         </div>
       </div>`;
     hydrateSmoothImages(v);
+    const refreshOptPrice = () => {
+      const { unitPrice } = calcOptUnitPrice();
+      const pEl = $('#fdPrice');
+      if (pEl) pEl.textContent = peso(unitPrice);
+    };
+    v.querySelectorAll('[data-opt-key]').forEach(btn => {
+      btn.onclick = () => {
+        const k = btn.dataset.optKey, idx = +btn.dataset.optIdx;
+        selectedOpts[k] = idx;
+        v.querySelectorAll(`[data-opt-key="${k}"]`).forEach(b => {
+          const on = +b.dataset.optIdx === idx;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', String(on));
+        });
+        refreshOptPrice();
+      };
+    });
+    v.querySelectorAll('[data-opt-multi]').forEach(cb => {
+      cb.onchange = () => {
+        const k = cb.dataset.optMulti, idx = +cb.dataset.optIdx;
+        if (cb.checked) selectedOpts[k].add(idx);
+        else selectedOpts[k].delete(idx);
+        refreshOptPrice();
+      };
+    });
     const maxQ = f.stockQty != null ? Math.max(1, Math.min(20, f.stockQty)) : 20;
     acts.dq = d => { n = Math.max(1, Math.min(maxQ, n + +d.d)); $('#n').textContent = n };
-    $('#add').onclick = async () => { if (await cart.add(f, n)) location = 'cart.html' };
+    $('#add').onclick = async () => { if (await cart.add(f, n, '', calcOptUnitPrice())) location = 'cart.html' };
   };
 
   if (cachedPack) {
@@ -1256,21 +1316,25 @@ C.cart = async v => {
               ${!ven.open ? `<button type="button" class="btn btn-sm btn-outline-danger" data-act="rmStall" data-vid="${ven.id}"><i class="bi bi-trash" aria-hidden="true"></i> Remove stall</button>` : ''}
             </div>
             <div class="p-3">
-              ${items.map((i, idx) => `
-                <div class="d-flex align-items-center gap-3 flex-wrap ${idx < items.length - 1 ? 'pb-3 mb-3 border-bottom' : ''}" data-cart-row="${i.id}">
+              ${items.map((i, idx) => {
+                const cKey = cart.keyOf(i);
+                return `
+                <div class="d-flex align-items-center gap-3 flex-wrap ${idx < items.length - 1 ? 'pb-3 mb-3 border-bottom' : ''}" data-cart-row="${esc(cKey)}">
                   <a href="food-details.html?id=${i.id}">${dishThumbHtml(i)}</a>
                   <div class="flex-grow-1">
                     <h2 class="h6 fw-bold mb-0"><a href="food-details.html?id=${i.id}" class="text-dark">${esc(i.name)}</a></h2>
+                    ${i.optionsText ? `<div class="small text-muted">${esc(i.optionsText)}</div>` : ''}
                     <div class="text-muted small fw-semibold">${peso(i.price)} each</div>
                   </div>
                   <div class="qty">
-                    <button type="button" data-act="cq" data-id="${i.id}" data-d="-1" aria-label="Decrease ${esc(i.name)} quantity">−</button>
-                    <span aria-live="polite" data-cart-qty="${i.id}">${i.qty}</span>
-                    <button type="button" data-act="cq" data-id="${i.id}" data-d="1" aria-label="Increase ${esc(i.name)} quantity">+</button>
+                    <button type="button" data-act="cq" data-key="${esc(cKey)}" data-d="-1" aria-label="Decrease ${esc(i.name)} quantity">−</button>
+                    <span aria-live="polite" data-cart-qty="${esc(cKey)}">${i.qty}</span>
+                    <button type="button" data-act="cq" data-key="${esc(cKey)}" data-d="1" aria-label="Increase ${esc(i.name)} quantity">+</button>
                   </div>
-                  <b style="min-width:92px" class="text-end price-ink" data-cart-line="${i.id}">${peso(i.price * i.qty)}</b>
-                  <button type="button" class="btn btn-light text-danger cart-del-btn" aria-label="Delete ${esc(i.name)} from cart" data-act="cr" data-id="${i.id}"><i class="bi bi-trash" aria-hidden="true"></i></button>
-                </div>`).join('')}
+                  <b style="min-width:92px" class="text-end price-ink" data-cart-line="${esc(cKey)}">${peso(i.price * i.qty)}</b>
+                  <button type="button" class="btn btn-light text-danger cart-del-btn" aria-label="Delete ${esc(i.name)} from cart" data-act="cr" data-key="${esc(cKey)}"><i class="bi bi-trash" aria-hidden="true"></i></button>
+                </div>`;
+              }).join('')}
             </div>
             <div class="cart-stall-foot">
               <div>
@@ -1313,17 +1377,20 @@ C.cart = async v => {
 };
 
 acts.cq = async d => {
-  const curItem = cart.get().items.find(x => x.id == d.id);
+  const cKey = d.key || String(d.id || '');
+  const match = x => d.key ? cart.keyOf(x) === cKey : x.id == d.id;
+  const curItem = cart.get().items.find(match);
   if (!curItem) return;
   if (curItem.qty + +d.d < 1) {
-    cart.setQty(d.id, +d.d);
+    cart.setQty(cKey, +d.d);
     return refresh();
   }
-  cart.setQty(d.id, +d.d);
+  cart.setQty(cKey, +d.d);
   const updated = cart.get();
-  const it = updated.items.find(x => x.id == d.id);
+  const it = updated.items.find(match);
   if (!it) return refresh();
-  const qEl = $(`[data-cart-qty="${it.id}"]`), lEl = $(`[data-cart-line="${it.id}"]`);
+  const selKey = CSS.escape(cart.keyOf(it));
+  const qEl = $(`[data-cart-qty="${selKey}"]`), lEl = $(`[data-cart-line="${selKey}"]`);
   if (qEl) qEl.textContent = it.qty;
   if (lEl) lEl.textContent = peso(it.qty * it.price);
   const stallItems = updated.items.filter(x => x.vendorId === it.vendorId);
@@ -1344,9 +1411,10 @@ acts.cq = async d => {
   }
 };
 acts.cr = async d => {
-  const c = cart.get(), removed = c.items.find(i => i.id == d.id);
+  const match = i => d.key ? cart.keyOf(i) === d.key : i.id == d.id;
+  const c = cart.get(), removed = c.items.find(match);
   if (!removed) return;
-  c.items = c.items.filter(i => i.id != d.id);
+  c.items = c.items.filter(i => !match(i));
   cart.save(c);
   await refresh();
   toast(`${removed.name} removed`, 'dark', () => { const cur = cart.get(); cur.items.push(removed); cart.save(cur, true); refresh() });
@@ -1749,7 +1817,7 @@ C.checkout = async v => {
         stallPayments,
         voucherCode: activeVoucher ? activeVoucher.code : ''
       });
-      store.set('myOrders', [{ no: o.no, token: o.token, code: o.code || '' }, ...myOrders()]);
+      saveSessionOrders([{ no: o.no, token: o.token, code: o.code || '' }, ...myOrders()]);
       store.set('lastOrder', { no: o.no, token: o.token, code: o.code || '' });
       localStorage.removeItem('draft');
       sessionStorage.removeItem('kiosk_cname');
@@ -1832,7 +1900,7 @@ const syncCodes = orders => {
   const first = orders.find(o => o.code);
   if (!first) return;
   const mine = myOrders().map(m => orders.some(o => o.no === m.no) ? { ...m, code: orders.find(o => o.no === m.no).code || m.code } : m);
-  store.set('myOrders', mine);
+  saveSessionOrders(mine);
   const last = store.get('lastOrder', null);
   if (last && orders.some(o => o.no === last.no)) store.set('lastOrder', { ...last, code: first.code });
 };
@@ -1936,7 +2004,7 @@ C.confirmation = async v => {
 
   const clearKiosk = () => {
     localStorage.removeItem('cart2'); localStorage.removeItem('draft'); localStorage.removeItem('lastOrder'); localStorage.removeItem('myOrders');
-    sessionStorage.removeItem('kiosk_cname'); sessionStorage.removeItem('wmsu_gcash_codes'); voucherStore.clear();
+    sessionStorage.removeItem('kiosk_cname'); sessionStorage.removeItem('wmsu_gcash_codes'); sessionStorage.removeItem('kiosk_session_orders'); voucherStore.clear();
     location = 'vendors.html';
   };
   $('#kioskReset').onclick = clearKiosk;
@@ -2079,55 +2147,4 @@ C.tracking = async v => {
   if (no0 && (code0 || tok0)) { cur = [no0, code0 || tok0]; await go() }
 };
 
-let _historyOrdersCache = [];
-C.history = async v => {
-  const mine = myOrders();
-  const results = await Promise.all(mine.map(m => API.order(m.no, m.token || m.code).catch(() => null)));
-  const orders = results.flat().filter(Boolean);
-  _historyOrdersCache = orders;
-  syncCodes(orders);
-  v.innerHTML = `<div class="content-fade-in">${head('Order history', 'Orders placed from this browser.')}${table([
-    ['Order', o => `<b>#${esc(o.no)}</b>${o.code ? ` <span class="badge-status badge-wmsu">${esc(o.code)}</span>` : ''}<br><small class="text-muted"><i class="bi bi-shop" aria-hidden="true"></i> ${esc(cleanStallName(o.vendorName || ''))}</small>`],
-    ['Date', o => fmt(o.time)],
-    ['Items', o => orderItemsThumbsHtml(o.items)],
-    ['Total', o => `<b class="price-ink">${peso(o.total)}</b>${o.discountAmount > 0 ? `<div class="small text-muted">Subtotal ${peso(o.subtotal)}</div><div class="small text-discount">Voucher ${esc(o.voucherCode)}: -${peso(o.discountAmount)}</div>` : ''}`],
-    ['Payment', o => `${payMethodLabel(o.pay)} ${badge(o.payStatus)}`],
-    ['Status', o => badge(o.status)],
-    ['Actions', o => `<div class="d-flex flex-wrap gap-1 justify-content-end">
-      <button type="button" class="btn btn-sm btn-outline-wmsu" data-act="reorder" data-id="${o.id}" aria-label="Reorder items from order #${esc(o.no)}"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Reorder</button>
-      <a class="btn btn-sm btn-light" href="${orderLink('tracking', o)}"><i class="bi bi-geo-alt" aria-hidden="true"></i> Track</a>
-      <a class="btn btn-sm btn-light" href="${orderLink('receipt', o)}"><i class="bi bi-receipt" aria-hidden="true"></i> Receipt</a>
-    </div>`]
-  ], orders, 'You have not placed any orders yet.')}</div>`;
-  hydrateSmoothImages(v);
-};
-
-/* Reorder from History: adds available items to cart and NEVER reapplies a past/used voucher automatically */
-acts.reorder = async d => {
-  const ord = _historyOrdersCache.find(x => x.id === +d.id);
-  if (!ord) return;
-  const { foods } = await API.kioskData();
-  const toAdd = [];
-  ord.items.forEach(it => {
-    const live = foods.find(f => f.id === it.id && f.available && f.vendorOpen);
-    if (live) {
-      for (let k = 0; k < it.qty; k++) toAdd.push(live);
-    }
-  });
-  if (!toAdd.length) {
-    return toast('Items from this order are currently unavailable or the stall is closed.', 'danger');
-  }
-  voucherStore.clear(); // Explicitly ensure no previous voucher is auto-reapplied
-  const c = cart.get();
-  ord.items.forEach(it => {
-    const live = foods.find(f => f.id === it.id && f.available && f.vendorOpen);
-    if (!live) return;
-    const maxQ = live.stockQty != null ? Math.min(20, live.stockQty) : 20;
-    const existing = c.items.find(x => x.id === live.id);
-    if (existing) existing.qty = Math.min(maxQ, existing.qty + it.qty);
-    else c.items.push({ id: live.id, vendorId: live.vendorId, name: live.name, price: live.price, emoji: live.emoji, imagePath: live.imagePath || '', thumbPath: live.thumbPath || live.imagePath || '', avgColor: live.avgColor || '', lqip: live.lqip || '', qty: Math.min(maxQ, it.qty), note: '' });
-  });
-  cart.save(c, true);
-  toast(`Order #${ord.no} items added to your cart`);
-  location = 'cart.html';
-};
+C.history = () => { location.replace('vendors.html'); };

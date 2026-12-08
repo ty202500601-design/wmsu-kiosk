@@ -85,11 +85,21 @@ if ($m === 'POST') {
   if (!is_array($items) || !$items || count($items) > 30) fail('Your cart is empty or too large.', 422);
 
   $qty = [];
+  $linesByKey = [];
   foreach ($items as $i) {
     $fid = (int)($i['food_id'] ?? 0);
     $n = (int)($i['qty'] ?? 0);
     if ($fid < 1 || $n < 1 || $n > 20) fail('Invalid item or quantity.', 422);
+    $addonCents = max(0, min(10000, (int)($i['addon_cents'] ?? 0)));
+    $optText = trim((string)preg_replace('/\s+/', ' ', (string)($i['options_text'] ?? '')));
+    if (mb_strlen($optText) > 140) $optText = mb_substr($optText, 0, 140);
     $qty[$fid] = min(20, ($qty[$fid] ?? 0) + $n);
+    $lKey = $fid . '::' . $addonCents . '::' . $optText;
+    if (!isset($linesByKey[$lKey])) {
+      $linesByKey[$lKey] = ['food_id' => $fid, 'qty' => $n, 'addon_cents' => $addonCents, 'options_text' => $optText];
+    } else {
+      $linesByKey[$lKey]['qty'] = min(20, $linesByKey[$lKey]['qty'] + $n);
+    }
   }
 
   $ph = implode(',', array_fill(0, count($qty), '?'));
@@ -100,15 +110,31 @@ if ($m === 'POST') {
               WHERE f.is_available=1 AND f.id IN($ph)", array_keys($qty))->fetchAll();
   if (count($foods) !== count($qty)) fail('One or more items in your cart are unavailable or sold out.', 409);
 
-  $by_vendor = [];
+  $foodById = [];
   foreach ($foods as $f) {
     if (!$f['is_open'] || $f['vendor_status'] !== 'active') {
       fail("Stall \"{$f['vendor_name']}\" is closed right now.", 409);
     }
-    $f['qty'] = $qty[$f['id']];
-    $f['line'] = (int)round($f['price'] * 100) * $f['qty'];
-    $by_vendor[$f['vendor_id']]['vendor'] = $f;
-    $by_vendor[$f['vendor_id']]['items'][] = $f;
+    $foodById[(int)$f['id']] = $f;
+  }
+
+  $by_vendor = [];
+  foreach ($linesByKey as $ln) {
+    $f = $foodById[$ln['food_id']];
+    $vid = (int)$f['vendor_id'];
+    $baseCents = (int)round(((float)$f['price']) * 100);
+    $unitCents = $baseCents + $ln['addon_cents'];
+    $itemRow = $f;
+    $itemRow['base_cents'] = $baseCents;
+    $itemRow['unit_cents'] = $unitCents;
+    $itemRow['price'] = round($unitCents / 100, 2);
+    $itemRow['qty'] = $ln['qty'];
+    $itemRow['line'] = $unitCents * $ln['qty'];
+    $itemRow['display_name'] = $ln['options_text'] !== ''
+      ? mb_substr($f['name'] . ' (' . $ln['options_text'] . ')', 0, 220)
+      : $f['name'];
+    $by_vendor[$vid]['vendor'] = $f;
+    $by_vendor[$vid]['items'][] = $itemRow;
   }
   ksort($by_vendor);
 
@@ -148,8 +174,9 @@ if ($m === 'POST') {
       $vQtyMap = [];
       $vUnitMap = [];
       foreach ($grp['items'] as $gi) {
-        $vQtyMap[(int)$gi['id']] = (int)$gi['qty'];
-        $vUnitMap[(int)$gi['id']] = (int)round(((float)$gi['price']) * 100);
+        $gfid = (int)$gi['id'];
+        $vQtyMap[$gfid] = ($vQtyMap[$gfid] ?? 0) + (int)$gi['qty'];
+        $vUnitMap[$gfid] = (int)$gi['base_cents'];
       }
       $comboCalc = ComboService::calculateStallSavingsCents((int)$vid, $vQtyMap, $vUnitMap);
       $subCents = max(0, $rawSubCents - (int)$comboCalc['savings_cents']);
@@ -251,7 +278,7 @@ if ($m === 'POST') {
           q('UPDATE foods SET stock_qty=?,is_available=IF(?=0,0,is_available) WHERE id=?', [$rem, $rem, $it['id']]);
         }
         q('INSERT INTO order_items(order_id,food_id,name,unit_price,qty,line_total) VALUES(?,?,?,?,?,?)',
-          [$oid, $it['id'], $it['name'], $it['price'], $it['qty'], $it['line'] / 100]);
+          [$oid, $it['id'], $it['display_name'] ?? $it['name'], $it['price'], $it['qty'], $it['line'] / 100]);
       }
 
       q(

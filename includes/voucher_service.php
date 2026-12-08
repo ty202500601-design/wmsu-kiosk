@@ -50,12 +50,21 @@ final class VoucherService {
    */
   public static function computeCartFromDb(array $rawItems): array {
     $qty = [];
+    $addonSumByFood = [];
     foreach ($rawItems as $i) {
       if (!is_array($i)) continue;
       $fid = (int)($i['food_id'] ?? $i['id'] ?? 0);
       $n = (int)($i['qty'] ?? 0);
       if ($fid < 1 || $n < 1) continue;
-      $qty[$fid] = min(20, ($qty[$fid] ?? 0) + $n);
+      $n = min(20, $n);
+      $addonCents = max(0, min(10000, (int)($i['addon_cents'] ?? 0)));
+      $prevQty = $qty[$fid] ?? 0;
+      $newQty = min(20, $prevQty + $n);
+      $addedQty = $newQty - $prevQty;
+      $qty[$fid] = $newQty;
+      if ($addedQty > 0 && $addonCents > 0) {
+        $addonSumByFood[$fid] = ($addonSumByFood[$fid] ?? 0) + ($addonCents * $addedQty);
+      }
     }
     if (!$qty || count($qty) > 30) {
       return ['ok' => false, 'error' => 'Your cart is empty.'];
@@ -86,7 +95,7 @@ final class VoucherService {
       $vid = (int)$r['vendor_id'];
       $fid = (int)$r['id'];
       $unitCents = (int)round(((float)$r['price']) * 100);
-      $lineCents = $unitCents * $qty[$fid];
+      $lineCents = ($unitCents * $qty[$fid]) + ($addonSumByFood[$fid] ?? 0);
       if (!isset($stalls[$vid])) {
         $stalls[$vid] = [
           'vendor_id' => $vid,
